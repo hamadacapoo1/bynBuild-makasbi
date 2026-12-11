@@ -205,6 +205,14 @@ class _HomePageState extends State<HomePage> {
       }
       await prefs!.setBool('defaults_v9', true);
     }
+    if (!(prefs!.getBool('defaults_v10') ?? false)) {
+      // VieFaucet: الرصيد يتقري من الداشبورد (الرقم الأخضر جنب USD تحت Balance)
+      for (final s in sites.where((s) => baseHost(s.url) == 'viefaucet.com' && !s.off)) {
+        s.selector = null;
+        s.balanceUrl = null;
+      }
+      await prefs!.setBool('defaults_v10', true);
+    }
     await _save();
     for (final s in sites) {
       ctrls[s] = TextEditingController(text: s.amount == 0 ? '' : fmt(s.amount));
@@ -234,11 +242,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _refreshBalances() async {
-    final list = sites.where((s) => !s.off && s.withdraw != null).toList();
+    final list = sites.where((s) => !s.off && balanceSource(s) != null).toList();
     if (list.isEmpty || refreshing) return;
     setState(() => refreshing = true);
     for (final s in list) {
-      final r = await readBalanceHeadless(s.withdraw!, s.auto ? s.selector : null,
+      final r = await readBalanceHeadless(balanceSource(s)!, s.auto ? s.selector : null,
           onLogin: (v) {
         s.logged = v;
         if (mounted) setState(() {});
@@ -247,7 +255,7 @@ class _HomePageState extends State<HomePage> {
       if (r != null && usd != null && mounted && !s.off) {
         setState(() {
           s.amount = usd;
-          if (balanceLabel(s.withdraw!) != null) {
+          if (balanceLabel(balanceSource(s)!) != null) {
             s.balanceUrl = r.$3;
           } else if (!s.auto) {
             s.selector = r.$2;
@@ -837,10 +845,11 @@ class _HomePageState extends State<HomePage> {
             ),
             TextField(
               controller: ctrls[s],
+              readOnly: true, // الرصيد بيتقري تلقائيًا بس، مفيش تعديل يدوي
+              showCursor: false,
+              enableInteractiveSelection: false,
               textAlign: TextAlign.center,
               textDirection: TextDirection.ltr,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*'))],
               decoration: InputDecoration(
                 isDense: true,
                 prefixText: '\$ ',
@@ -849,10 +858,6 @@ class _HomePageState extends State<HomePage> {
                 fillColor: const Color(0xFFF0FDF4),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
               ),
-              onChanged: (v) {
-                setState(() => s.amount = double.tryParse(v) ?? 0);
-                _save();
-              },
             ),
           ]),
         ),

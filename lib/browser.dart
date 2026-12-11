@@ -71,14 +71,28 @@ const detectJs = _selJs +
 const _tfaLabel = r'الأرباح المعتمدة المتاحة للسحب';
 
 /// لو الموقع ليه عبارة ثابتة بيتقري الرصيد اللي تحتها (تفاعل)، وإلا null
-String? balanceLabel(String url) => baseHost(url) == 'tfa3al.com' ? _tfaLabel : null;
+String? balanceLabel(String url) {
+  final h = baseHost(url);
+  if (h == 'tfa3al.com') return _tfaLabel;
+  if (h == 'viefaucet.com') return 'balance';
+  return null;
+}
+
+/// الصفحة اللي الرصيد بيتقري منها (الأصل صفحة السحب، وVieFaucet من الداشبورد)
+String? balanceSource(Site s) =>
+    baseHost(s.url) == 'viefaucet.com' ? 'https://viefaucet.com/app/dashboard' : s.withdraw;
+
+// VieFaucet: الرقم الأخضر اللي جنبه USD وتحت كلمة Balance في الداشبورد
+const _vieJs = _selJs +
+    r'''(function(){var LB=/^\s*balance\s*:?\s*$/i,all=document.querySelectorAll('body *'),labs=[];for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|OPTION|SELECT)$/i.test(e.tagName))continue;if(LB.test((e.innerText||e.textContent||''))&&e.children.length==0)labs.push(e);}var NUM=/^[^\d]{0,3}\d[\d\s.,]*[^\d]{0,6}$/;function green(el){var m=(getComputedStyle(el).color||'').match(/\d+(\.\d+)?/g);if(!m)return false;var r=+m[0],g=+m[1],b=+m[2];return g>r+25&&g>b+25;}for(var li=0;li<labs.length;li++){var lab=labs[li],node=lab;for(var up=0;up<6&&node;up++){var q=node.querySelectorAll('*'),best=null,bs=-1;for(var j=0;j<q.length;j++){var c=q[j];if(c===lab||c.children.length>0)continue;if(!(lab.compareDocumentPosition(c)&4))continue;var tx=(c.innerText||c.textContent||'').trim();if(!tx||tx.length>24||!NUM.test(tx))continue;var p=c.parentElement,ctx=((p&&(p.innerText||p.textContent))||'')+' '+((c.nextElementSibling&&(c.nextElementSibling.innerText||''))||'');var sc=0;if(/usd/i.test(tx+' '+ctx))sc+=3;if(green(c))sc+=3;if(sc>bs){bs=sc;best=c;}}if(best&&bs>=3)return JSON.stringify({sel:__sel(best),text:(best.innerText||best.textContent||'').trim(),url:location.href});node=node.parentElement;}}return null;})()''';
 
 const _labelJs = _selJs +
     r'''(function(){function N(x){return (x||'').replace(/[\u064B-\u065F\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();}var RX=/الارباح المعتمده المتاحه للسحب/,all=document.querySelectorAll('body *'),lab=null;for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|OPTION|SELECT)$/i.test(e.tagName))continue;var t=N(e.textContent);if(!RX.test(t)||t.length>120)continue;var deeper=false;for(var k=0;k<e.children.length;k++){if(RX.test(N(e.children[k].textContent))){deeper=true;break;}}if(!deeper){lab=e;break;}}if(!lab)return null;var NUM=/^[^\d]{0,3}\d[\d\s.,]*[^\d]{0,6}$/;function pick(root){var q=root.querySelectorAll('*'),best=null;for(var j=0;j<q.length;j++){var c=q[j];if(c===lab||lab.contains(c)||c.children.length>0)continue;if(!(lab.compareDocumentPosition(c)&4))continue;var tx=(c.innerText||c.textContent||'').trim();if(tx&&tx.length<=20&&NUM.test(tx)){best=c;break;}}return best;}var own=N(lab.innerText||lab.textContent||'').replace(RX,'');if(/\d/.test(own)&&own.length<=20){return JSON.stringify({sel:__sel(lab),text:(lab.innerText||lab.textContent||'').replace(/[^\d.,\s]/g,' ').trim(),url:location.href});}var node=lab,found=null;for(var up=0;up<5&&node&&!found;up++){found=pick(node);node=node.parentElement;}if(!found)return null;return JSON.stringify({sel:__sel(found),text:(found.innerText||found.textContent||'').trim(),url:location.href});})()''';
 
-Future<(double, String, String)?> detectByLabel(InAppWebViewController c) async {
+Future<(double, String, String)?> detectByLabel(InAppWebViewController c, String url) async {
   try {
-    final r = await c.evaluateJavascript(source: _labelJs);
+    final r = await c.evaluateJavascript(
+        source: baseHost(url) == 'viefaucet.com' ? _vieJs : _labelJs);
     if (r == null) return null;
     final m = jsonDecode(r.toString());
     final v = parseAmount(m['text']?.toString());
@@ -148,7 +162,7 @@ Future<(double, String, String)?> readBalanceHeadless(String url, String? sel,
           logged = true;
           final (double, String, String)? r;
           if (balanceLabel(url) != null) {
-            r = await detectByLabel(c);
+            r = await detectByLabel(c, url);
           } else if (sel != null) {
             final v = parseAmount((await c.evaluateJavascript(source: readJs(sel)))?.toString());
             r = v == null ? null : (v, sel, url);
@@ -310,8 +324,8 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
       });
 
   Future<void> _autoRead(BTab tab) async {
-    // الرصيد يتقري بس من صفحة السحب وبعد تسجيل الدخول
-    final wd = site.withdraw;
+    // الرصيد يتقري بس من صفحة الرصيد المحددة وبعد تسجيل الدخول
+    final wd = balanceSource(site);
     if (site.off || picking || wd == null || !samePage(tab.url, wd)) return;
     Future<bool> ready() async {
       final ok = tab.c != null && await readyToRead(tab.c!, wd);
@@ -326,7 +340,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
         await Future.delayed(Duration(milliseconds: d));
         if (site.off || tab.c == null) return;
         if (!await ready()) continue;
-        final r = await detectByLabel(tab.c!);
+        final r = await detectByLabel(tab.c!, wd);
         final usd = r == null ? null : toUsd(site, r.$1);
         if (r != null && usd != null) {
           if (usd != site.amount) {
@@ -378,7 +392,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
   }
 
   Future<void> _startPick() async {
-    final wd = site.withdraw;
+    final wd = balanceSource(site);
     if (wd == null || !samePage(t.url, wd)) {
       _msg('الرصيد بيتحدد من صفحة السحب بس. افتح صفحة السحب الأول'
           '${wd == null ? ' واحفظها من القايمة' : ''}');
