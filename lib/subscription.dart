@@ -188,9 +188,9 @@ class _SubPageState extends State<SubPage> {
           crossAxisCount: 2,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 10,
-          childAspectRatio: 1.5,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          childAspectRatio: 2.3,
           children: [
             for (var i = 0; i < subPlans.length; i++)
               InkWell(
@@ -210,11 +210,12 @@ class _SubPageState extends State<SubPage> {
                   child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                     Text(planName(subPlans[i].$1),
                         style: TextStyle(
+                            fontSize: 13,
                             fontWeight: FontWeight.bold, color: i == plan ? Colors.white : Colors.black87)),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text('${subPlans[i].$2} ج',
                         style: TextStyle(
-                            fontSize: 22,
+                            fontSize: 18,
                             fontWeight: FontWeight.w800,
                             color: i == plan ? Colors.white : const Color(0xFF15803D))),
                   ]),

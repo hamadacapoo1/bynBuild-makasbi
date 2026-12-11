@@ -751,7 +751,7 @@ class _HomePageState extends State<HomePage> {
         onTap: () => FocusScope.of(context).unfocus(),
         child: Column(children: [
           Container(
-            margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            margin: const EdgeInsets.fromLTRB(4, 8, 4, 0), // أعرض: بياخد عرض الشاشة تقريبًا
             padding: const EdgeInsets.fromLTRB(18, 22, 18, 30),
             decoration: BoxDecoration(
               gradient: const LinearGradient(colors: [Color(0xFF15803D), Color(0xFF22C55E)]),
@@ -804,7 +804,7 @@ class _HomePageState extends State<HomePage> {
                 crossAxisCount: cols, // الـ 4 كروت بياخدوا عرض الشاشة كله
                 crossAxisSpacing: 6,
                 mainAxisSpacing: 6,
-                childAspectRatio: 0.5,
+                mainAxisExtent: 165, // طول ثابت للكارت (العرض زي ما هو)
               ),
               itemCount: sites.length + 1,
               itemBuilder: (_, i) => i == sites.length ? _addCard() : _siteCard(sites[i]),
