@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -47,6 +48,13 @@ InAppWebViewSettings webSettings({bool multi = true}) => InAppWebViewSettings(
       useWideViewPort: true,
       loadWithOverviewMode: true,
       mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
+      // دعم الإعلانات: مايمنعش مواقع الإعلانات ويسمح بالفيديو ملء الشاشة والكاش
+      safeBrowsingEnabled: false,
+      iframeAllowFullscreen: true,
+      cacheEnabled: true,
+      allowContentAccess: true,
+      geolocationEnabled: true,
+      useHybridComposition: true,
       // يخلّي صفحة المتصفح شغالة في الذاكرة وهو متصغّر فمايعيدش تحميلها
       rendererPriorityPolicy: RendererPriorityPolicy(
         rendererRequestedPriority: RendererPriority.RENDERER_PRIORITY_IMPORTANT,
@@ -81,6 +89,37 @@ const pickJs = _selJs +
 const titleWatchJs = r'''(function(){if(window.__ttw)return;window.__ttw=1;var last=null;function s(){var t=document.title||'';if(t!==last){last=t;try{window.flutter_inappwebview.callHandler('titleChanged',t);}catch(e){}}}s();try{var el=document.querySelector('title');if(el)new MutationObserver(s).observe(el,{childList:true,characterData:true,subtree:true});new MutationObserver(function(){var el2=document.querySelector('title');if(el2&&!window.__ttw2){window.__ttw2=1;new MutationObserver(s).observe(el2,{childList:true,characterData:true,subtree:true});}s();}).observe(document.head||document.documentElement,{childList:true,subtree:true});}catch(e){}setInterval(s,300);})();''';
 
 const pickOffJs = 'if(window.__pkoff)window.__pkoff();';
+
+// ===== زي المتصفح الحقيقي: التبويب الظاهر "مفتوح وعليه التركيز" والباقي "في الخلفية" =====
+// الصفحة بتشوف حالة التبويب اللي البرنامج بيحددها (مش حالة أندرويد)، فعدّاد الإعلانات
+// مايقفش لما تلمس الإعلان أو لما محرك الصفحة يتخبّى.
+const visJs = r'''(function(){if(window.__vs)return;window.__vs=1;function A(){return window.__bact!==false;}
+try{var D=Document.prototype;Object.defineProperty(D,'hidden',{configurable:true,get:function(){return !A();}});Object.defineProperty(D,'webkitHidden',{configurable:true,get:function(){return !A();}});Object.defineProperty(D,'visibilityState',{configurable:true,get:function(){return A()?'visible':'hidden';}});Object.defineProperty(D,'webkitVisibilityState',{configurable:true,get:function(){return A()?'visible':'hidden';}});D.hasFocus=function(){return A();};}catch(e){}
+window.addEventListener('blur',function(e){if(e.target===window&&!e.__b)e.stopImmediatePropagation();},true);
+window.addEventListener('focus',function(e){if(e.target===window&&!e.__b&&!A())e.stopImmediatePropagation();},true);
+window.addEventListener('visibilitychange',function(e){if(!e.__b)e.stopImmediatePropagation();},true);
+window.addEventListener('webkitvisibilitychange',function(e){if(!e.__b)e.stopImmediatePropagation();},true);
+window.__bz0=function(){try{var z=window.__bz||1;document.documentElement.style.zoom=(z==1?'':String(z));}catch(e){}};
+document.addEventListener('DOMContentLoaded',window.__bz0);window.addEventListener('load',window.__bz0);
+window.__bset=function(a,z){window.__bz=z;window.__bz0();if(a===A())return;window.__bact=a;var v=new Event('visibilitychange',{bubbles:true});v.__b=1;document.dispatchEvent(v);var f=new Event(a?'focus':'blur');f.__b=1;window.dispatchEvent(f);};})();''';
+
+/// حالة التبويب ونسبة العرض، بتتحقن أول ما أي صفحة تبدأ تحمل
+UserScript stateScript(bool active, double zoom) => UserScript(
+      groupName: 'bstate',
+      source: 'window.__bact=$active;window.__bz=$zoom;'
+          'try{document.documentElement.style.zoom=${zoom == 1 ? "''" : "'$zoom'"};}catch(e){}',
+      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+      forMainFrameOnly: true,
+    );
+
+final visScript = UserScript(
+  groupName: 'bvis',
+  source: visJs,
+  injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+  forMainFrameOnly: true,
+);
+
+const zoomKey = 'browser_zoom';
 
 // يدوّر على الرصيد لوحده: عنصر فيه رقم وجنبه كلمة زي Balance / رصيد / Баланс
 // أو الـ id/class بتاعه فيه balance.
@@ -255,6 +294,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
   final addrFocus = FocusNode();
   Timer? _liveTimer;
   bool _liveBusy = false;
+  int zoom = 75; // نسبة عرض المتصفح (الافتراضي 75%)
 
   BTab get t => tabs[cur];
   Site get site => widget.site;
@@ -270,6 +310,13 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
       cur = widget.restoreIndex.clamp(0, tabs.length - 1);
     }
     addr.text = t.url;
+    SharedPreferences.getInstance().then((p) {
+      final z = p.getInt(zoomKey);
+      if (z != null && z != zoom) {
+        zoom = z;
+        _syncAll();
+      }
+    });
     WidgetsBinding.instance.addObserver(this);
     _liveTimer = Timer.periodic(const Duration(seconds: 1), (_) => _liveRead());
   }
@@ -412,11 +459,40 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
     if (tab == t && !addrFocus.hasFocus) addr.text = u;
   }
 
-  void _newTab(String url, {int? windowId}) => _ss(() {
-        tabs.add(BTab(url, windowId: windowId));
-        cur = tabs.length - 1;
-        addr.text = url;
-      });
+  /// يبلّغ كل تبويب هل هو الظاهر ولا في الخلفية، وبنسبة العرض
+  Future<void> _sync(BTab tab) async {
+    final c = tab.c;
+    if (c == null) return;
+    final a = tabs.isNotEmpty && tab == t, z = zoom / 100;
+    try {
+      await c.removeUserScriptsByGroupName(groupName: 'bstate');
+      await c.addUserScript(userScript: stateScript(a, z));
+      await c.evaluateJavascript(source: 'window.__bset&&window.__bset($a,$z);');
+    } catch (_) {}
+  }
+
+  void _syncAll() {
+    for (final tb in List.of(tabs)) {
+      _sync(tb);
+    }
+  }
+
+  Future<void> _setZoom(int z) async {
+    zoom = z.clamp(30, 200);
+    _syncAll();
+    _ss(() {});
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(zoomKey, zoom);
+  }
+
+  void _newTab(String url, {int? windowId}) {
+    _ss(() {
+      tabs.add(BTab(url, windowId: windowId));
+      cur = tabs.length - 1;
+      addr.text = url;
+    });
+    _syncAll();
+  }
 
   void _closeTab(int i) {
     if (i < 0 || i >= tabs.length) return;
@@ -429,12 +505,16 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
       if (cur >= tabs.length || i < cur) cur = (cur - 1).clamp(0, tabs.length - 1);
       addr.text = t.url;
     });
+    _syncAll();
   }
 
-  void _switchTab(int i) => _ss(() {
-        cur = i;
-        addr.text = t.url;
-      });
+  void _switchTab(int i) {
+    _ss(() {
+      cur = i;
+      addr.text = t.url;
+    });
+    _syncAll();
+  }
 
   Future<void> _autoRead(BTab tab) async {
     // الرصيد يتقري بس من صفحة الرصيد المحددة وبعد تسجيل الدخول
@@ -766,6 +846,8 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
 
   Future<void> _menu(String v) async {
     switch (v) {
+      case 'zoom':
+        break;
       case 'fwd':
         t.c?.goForward();
       case 'reload':
@@ -802,9 +884,11 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
         windowId: tab.windowId,
         initialUrlRequest: tab.windowId == null ? URLRequest(url: WebUri(tab.url)) : null,
         initialSettings: webSettings(),
+        initialUserScripts: UnmodifiableListView([visScript, stateScript(tab == t, zoom / 100)]),
         pullToRefreshController: tab.ptr,
         onWebViewCreated: (c) {
           tab.c = c;
+          _sync(tab);
           c.addJavaScriptHandler(
               handlerName: 'titleChanged',
               callback: (a) {
@@ -824,6 +908,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
         onLoadStop: (c, u) {
           tab.ptr.endRefreshing();
           c.evaluateJavascript(source: titleWatchJs);
+          c.evaluateJavascript(source: 'window.__bset&&window.__bset(${tab == t},${zoom / 100});');
           _autoRead(tab);
         },
         onUpdateVisitedHistory: (c, u, _) {
@@ -866,6 +951,36 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
             launchUrl(r.url, mode: LaunchMode.externalApplication),
         onPermissionRequest: (c, r) async => PermissionResponse(
             resources: r.resources, action: PermissionResponseAction.GRANT),
+      );
+
+  /// صف التكبير والتصغير جوّه قايمة المتصفح (القايمة ماتقفلش وانت بتغيّر)
+  Widget _zoomRow() => StatefulBuilder(
+        builder: (c, ss) => Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.zoom_in, size: 20),
+          const SizedBox(width: 6),
+          const Text('العرض'),
+          const SizedBox(width: 4),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.remove_circle_outline),
+            onPressed: zoom <= 30 ? null : () => _setZoom(zoom - 5).then((_) => ss(() {})),
+          ),
+          InkWell(
+            onTap: () => _setZoom(75).then((_) => ss(() {})),
+            child: SizedBox(
+              width: 44,
+              child: Text('$zoom%',
+                  textAlign: TextAlign.center,
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.add_circle_outline),
+            onPressed: zoom >= 200 ? null : () => _setZoom(zoom + 5).then((_) => ss(() {})),
+          ),
+        ]),
       );
 
   Future<void> _back() async {
@@ -918,6 +1033,8 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
             PopupMenuButton<String>(
               onSelected: _menu,
               itemBuilder: (_) => [
+                PopupMenuItem(value: 'zoom', child: _zoomRow()),
+                const PopupMenuDivider(),
                 const PopupMenuItem(value: 'fwd', child: Text('للأمام')),
                 const PopupMenuItem(value: 'reload', child: Text('إعادة تحميل')),
                 const PopupMenuItem(value: 'new', child: Text('تبويب جديد')),
@@ -953,7 +1070,20 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
                 TextButton(onPressed: _cancelPick, child: const Text('إلغاء')),
               ]),
             ),
-          Expanded(child: IndexedStack(index: cur, children: tabs.map(_web).toList())),
+          // كل التبويبات شغالة فعلًا (مش متوقفة) والظاهر فوقهم، علشان عدّاد الإعلان
+          // في التبويب اللي ورا يكمّل عدّ لحد الآخر
+          Expanded(
+            child: Stack(fit: StackFit.expand, children: [
+              for (final tb in [...tabs.where((x) => x != t), t])
+                KeyedSubtree(
+                  key: ObjectKey(tb),
+                  child: IgnorePointer(
+                    ignoring: tb != t,
+                    child: ExcludeFocus(excluding: tb != t, child: _web(tb)),
+                  ),
+                ),
+            ]),
+          ),
         ]),
       ),
     );
