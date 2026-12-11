@@ -60,6 +60,9 @@ const _selJs = r'''function __sel(el){var p=[];while(el&&el.nodeType==1&&el!==do
 const pickJs = _selJs +
     r'''(function(){if(window.__pkh)return;var st=document.createElement('style');st.id='__pkst';st.textContent='*:hover{outline:2px dashed #16a34a !important}';(document.head||document.body).appendChild(st);window.__pkh=function(e){e.preventDefault();e.stopPropagation();window.__pkoff();var el=e.target;window.flutter_inappwebview.callHandler('pickBalance',__sel(el),(el.innerText||el.textContent||'').trim(),location.href);};window.__pkoff=function(){document.removeEventListener('click',window.__pkh,true);var s=document.getElementById('__pkst');if(s)s.remove();window.__pkh=null;};document.addEventListener('click',window.__pkh,true);})();''';
 
+// بيراقب عنوان الصفحة (document.title) ويبلّغ البرنامج كل ما يتغيّر، حتى لو الموقع بيحرّكه
+const titleWatchJs = r'''(function(){if(window.__ttw)return;window.__ttw=1;var last=null;function s(){var t=document.title||'';if(t!==last){last=t;try{window.flutter_inappwebview.callHandler('titleChanged',t);}catch(e){}}}s();try{var el=document.querySelector('title');if(el)new MutationObserver(s).observe(el,{childList:true,characterData:true,subtree:true});new MutationObserver(function(){var el2=document.querySelector('title');if(el2&&!window.__ttw2){window.__ttw2=1;new MutationObserver(s).observe(el2,{childList:true,characterData:true,subtree:true});}s();}).observe(document.head||document.documentElement,{childList:true,subtree:true});}catch(e){}setInterval(s,300);})();''';
+
 const pickOffJs = 'if(window.__pkoff)window.__pkoff();';
 
 // يدوّر على الرصيد لوحده: عنصر فيه رقم وجنبه كلمة زي Balance / رصيد / Баланс
@@ -226,6 +229,8 @@ class BrowserPage extends StatefulWidget {
 }
 
 class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
+  // بيتحدّث كل ما عنوان أي تبويب يتغيّر (عشان قايمة التبويبات تتحرك معاه)
+  final ValueNotifier<int> _titleTick = ValueNotifier(0);
   final tabs = <BTab>[];
   int cur = 0;
   bool picking = false;
@@ -272,6 +277,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
     SharedPreferences.getInstance().then((p) => p.remove(sessionKey));
     addr.dispose();
     addrFocus.dispose();
+    _titleTick.dispose();
     super.dispose();
   }
 
@@ -281,6 +287,16 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
 
   void _msg(String m) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  void _setTitle(BTab tab, String? title) {
+    final v = (title ?? '').trim();
+    if (v == tab.title) return;
+    tab.title = v;
+    if (mounted) {
+      setState(() {});
+      _titleTick.value++;
+    }
   }
 
   void _setUrl(BTab tab, String u) {
@@ -558,7 +574,9 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (c) => StatefulBuilder(
+      builder: (c) => ValueListenableBuilder<int>(
+        valueListenable: _titleTick,
+        builder: (c, _, __) => StatefulBuilder(
         builder: (c, ss) => SafeArea(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.7),
@@ -612,6 +630,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
             ]),
           ),
         ),
+        ),
       ),
     );
   }
@@ -658,6 +677,12 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
         onWebViewCreated: (c) {
           tab.c = c;
           c.addJavaScriptHandler(
+              handlerName: 'titleChanged',
+              callback: (a) {
+                _setTitle(tab, a.isNotEmpty ? a[0]?.toString() : null);
+                return null;
+              });
+          c.addJavaScriptHandler(
               handlerName: 'pickBalance',
               callback: (a) {
                 _onPicked(a);
@@ -669,6 +694,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
         },
         onLoadStop: (c, u) {
           tab.ptr.endRefreshing();
+          c.evaluateJavascript(source: titleWatchJs);
           _autoRead(tab);
         },
         onUpdateVisitedHistory: (c, u, _) {
@@ -678,7 +704,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
           if (p == 100) tab.ptr.endRefreshing();
           _ss(() => tab.progress = p / 100);
         },
-        onTitleChanged: (c, title) => _ss(() => tab.title = title ?? ''),
+        onTitleChanged: (c, title) => _setTitle(tab, title),
         shouldOverrideUrlLoading: _override,
         onCreateWindow: (c, a) async {
           if (await _openInApp(a.request.url)) return false;
