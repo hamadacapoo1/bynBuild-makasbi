@@ -177,6 +177,26 @@ class _HomePageState extends State<HomePage> {
       }
       await prefs!.setBool('defaults_v6', true);
     }
+    if (!(prefs!.getBool('defaults_v7') ?? false)) {
+      // تفاعل: الرصيد يتقري من صفحة السحب tfa3al.com/withdraw
+      for (final s in sites.where((s) => baseHost(s.url) == 'tfa3al.com')) {
+        s.withdraw = 'https://tfa3al.com/withdraw';
+        if (!s.off) {
+          s.selector = null;
+          s.balanceUrl = null;
+        }
+      }
+      await prefs!.setBool('defaults_v7', true);
+    }
+    if (!(prefs!.getBool('defaults_v8') ?? false)) {
+      // VieFaucet كان بيقرا رقم غلط: ندوّر على الرصيد من جديد
+      for (final s in sites.where((s) => baseHost(s.url) == 'viefaucet.com' && !s.off)) {
+        s.selector = null;
+        s.balanceUrl = null;
+        s.amount = 0;
+      }
+      await prefs!.setBool('defaults_v8', true);
+    }
     await _save();
     for (final s in sites) {
       ctrls[s] = TextEditingController(text: s.amount == 0 ? '' : fmt(s.amount));
