@@ -67,6 +67,27 @@ const pickOffJs = 'if(window.__pkoff)window.__pkoff();';
 const detectJs = _selJs +
     r'''(function(){var KW=/balance|баланс|رصيد|wallet|кошел|earning|заработ/i,NEG=/\bmin|\bmax|\bfee|commission|limit|threshold|\brate\b|мин|макс|комисс|лимит|أدنى|أقصى|رسوم|عمولة/i,best=null,bs=-1,all=document.querySelectorAll('body *');for(var i=0;i<all.length&&i<6000;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|svg|OPTION|SELECT)$/i.test(e.tagName))continue;var t=(e.innerText||e.textContent||'').trim();if(!t||t.length>40||!/\d/.test(t))continue;var cls=typeof e.className=='string'?e.className:'';var a=(e.id+' '+cls+' '+(e.getAttribute('title')||'')+' '+(e.getAttribute('data-original-title')||''));var p=e.parentElement,ctx=p?(p.innerText||p.textContent||'').slice(0,90):'';var s=0;if(KW.test(a))s+=5;if(KW.test(t))s+=3;else if(KW.test(ctx))s+=2;else{var pv=e.previousElementSibling;if(pv&&KW.test(pv.innerText||pv.textContent||''))s+=2;}if(s<2)continue;if(/[$₽€]|usd|rub|руб|trx|ltc|doge/i.test(t+' '+ctx))s+=1;if(NEG.test(t)||NEG.test(a))s-=5;else{var pv2=e.previousElementSibling;if(NEG.test(ctx.slice(0,40))||(pv2&&NEG.test(pv2.innerText||'')))s-=3;}if(e.children.length==0)s+=1;s-=t.length/40;if(s>bs){bs=s;best=e;}}if(!best)return null;return JSON.stringify({sel:__sel(best),text:(best.innerText||best.textContent||'').trim(),url:location.href});})()''';
 
+// ===== تفاعل: الرقم اللي تحت عبارة "الأرباح المعتمدة المتاحة للسحب" =====
+const _tfaLabel = r'الأرباح المعتمدة المتاحة للسحب';
+
+/// لو الموقع ليه عبارة ثابتة بيتقري الرصيد اللي تحتها (تفاعل)، وإلا null
+String? balanceLabel(String url) => baseHost(url) == 'tfa3al.com' ? _tfaLabel : null;
+
+const _labelJs = _selJs +
+    r'''(function(){function N(x){return (x||'').replace(/[\u064B-\u065F\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();}var RX=/الارباح المعتمده المتاحه للسحب/,all=document.querySelectorAll('body *'),lab=null;for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|OPTION|SELECT)$/i.test(e.tagName))continue;var t=N(e.textContent);if(!RX.test(t)||t.length>120)continue;var deeper=false;for(var k=0;k<e.children.length;k++){if(RX.test(N(e.children[k].textContent))){deeper=true;break;}}if(!deeper){lab=e;break;}}if(!lab)return null;var NUM=/^[^\d]{0,3}\d[\d\s.,]*[^\d]{0,6}$/;function pick(root){var q=root.querySelectorAll('*'),best=null;for(var j=0;j<q.length;j++){var c=q[j];if(c===lab||lab.contains(c)||c.children.length>0)continue;if(!(lab.compareDocumentPosition(c)&4))continue;var tx=(c.innerText||c.textContent||'').trim();if(tx&&tx.length<=20&&NUM.test(tx)){best=c;break;}}return best;}var own=N(lab.innerText||lab.textContent||'').replace(RX,'');if(/\d/.test(own)&&own.length<=20){return JSON.stringify({sel:__sel(lab),text:(lab.innerText||lab.textContent||'').replace(/[^\d.,\s]/g,' ').trim(),url:location.href});}var node=lab,found=null;for(var up=0;up<5&&node&&!found;up++){found=pick(node);node=node.parentElement;}if(!found)return null;return JSON.stringify({sel:__sel(found),text:(found.innerText||found.textContent||'').trim(),url:location.href});})()''';
+
+Future<(double, String, String)?> detectByLabel(InAppWebViewController c) async {
+  try {
+    final r = await c.evaluateJavascript(source: _labelJs);
+    if (r == null) return null;
+    final m = jsonDecode(r.toString());
+    final v = parseAmount(m['text']?.toString());
+    return v == null ? null : (v, m['sel'].toString(), m['url'].toString());
+  } catch (_) {
+    return null;
+  }
+}
+
 /// بيرجع (الرصيد، مكانه، رابط الصفحة) لو لقاه تلقائيًا
 Future<(double, String, String)?> detectBalance(InAppWebViewController c) async {
   try {
@@ -126,7 +147,9 @@ Future<(double, String, String)?> readBalanceHeadless(String url, String? sel,
           if (!await readyToRead(c, url)) continue;
           logged = true;
           final (double, String, String)? r;
-          if (sel != null) {
+          if (balanceLabel(url) != null) {
+            r = await detectByLabel(c);
+          } else if (sel != null) {
             final v = parseAmount((await c.evaluateJavascript(source: readJs(sel)))?.toString());
             r = v == null ? null : (v, sel, url);
           } else {
@@ -297,6 +320,25 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
         widget.onUpdate();
       }
       return ok;
+    }
+    if (balanceLabel(wd) != null) {
+      for (final d in [1500, 4000, 7000]) {
+        await Future.delayed(Duration(milliseconds: d));
+        if (site.off || tab.c == null) return;
+        if (!await ready()) continue;
+        final r = await detectByLabel(tab.c!);
+        final usd = r == null ? null : toUsd(site, r.$1);
+        if (r != null && usd != null) {
+          if (usd != site.amount) {
+            site
+              ..amount = usd
+              ..balanceUrl = r.$3;
+            widget.onUpdate();
+          }
+          return;
+        }
+      }
+      return;
     }
     if (!site.auto) {
       for (final d in [2000, 5000]) {

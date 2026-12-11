@@ -197,6 +197,14 @@ class _HomePageState extends State<HomePage> {
       }
       await prefs!.setBool('defaults_v8', true);
     }
+    if (!(prefs!.getBool('defaults_v9') ?? false)) {
+      // تفاعل: الرصيد يتقري من تحت "الأرباح المعتمدة المتاحة للسحب"
+      for (final s in sites.where((s) => baseHost(s.url) == 'tfa3al.com' && !s.off)) {
+        s.selector = null;
+        s.balanceUrl = null;
+      }
+      await prefs!.setBool('defaults_v9', true);
+    }
     await _save();
     for (final s in sites) {
       ctrls[s] = TextEditingController(text: s.amount == 0 ? '' : fmt(s.amount));
@@ -239,7 +247,9 @@ class _HomePageState extends State<HomePage> {
       if (r != null && usd != null && mounted && !s.off) {
         setState(() {
           s.amount = usd;
-          if (!s.auto) {
+          if (balanceLabel(s.withdraw!) != null) {
+            s.balanceUrl = r.$3;
+          } else if (!s.auto) {
             s.selector = r.$2;
             s.balanceUrl = r.$3;
           }
