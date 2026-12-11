@@ -1,0 +1,450 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:http/http.dart' as http;
+import 'package:open_filex/open_filex.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+const repo = String.fromEnvironment('REPO');
+
+void main() => runApp(const MakasbiApp());
+
+class MakasbiApp extends StatelessWidget {
+  const MakasbiApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'مكاسبي',
+      debugShowCheckedModeBanner: false,
+      locale: const Locale('ar'),
+      supportedLocales: const [Locale('ar')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      theme: ThemeData(
+        useMaterial3: true,
+        colorSchemeSeed: const Color(0xFF16A34A),
+        scaffoldBackgroundColor: const Color(0xFFF3F6F4),
+      ),
+      home: const HomePage(),
+    );
+  }
+}
+
+class Site {
+  String name;
+  String url;
+  double amount;
+  Site(this.name, this.url, this.amount);
+
+  Map<String, dynamic> toJson() => {'n': name, 'u': url, 'a': amount};
+  factory Site.fromJson(Map<String, dynamic> j) =>
+      Site(j['n'] ?? '', j['u'] ?? '', (j['a'] ?? 0).toDouble());
+
+  String get host => Uri.tryParse(url)?.host ?? url;
+  String get iconUrl => 'https://www.google.com/s2/favicons?sz=128&domain=$host';
+}
+
+String fmt(double v) =>
+    v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+
+String normalizeUrl(String u) {
+  u = u.trim();
+  if (!u.startsWith('http://') && !u.startsWith('https://')) u = 'https://$u';
+  return u;
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  List<Site> sites = [];
+  final Map<Site, TextEditingController> ctrls = {};
+  SharedPreferences? prefs;
+  String version = '';
+  bool updating = false;
+
+  double get total => sites.fold(0, (s, e) => s + e.amount);
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    prefs = await SharedPreferences.getInstance();
+    final raw = prefs!.getString('sites');
+    if (raw != null) {
+      sites = (jsonDecode(raw) as List).map((e) => Site.fromJson(e)).toList();
+    }
+    for (final s in sites) {
+      ctrls[s] = TextEditingController(text: s.amount == 0 ? '' : fmt(s.amount));
+    }
+    final info = await PackageInfo.fromPlatform();
+    version = info.version;
+    if (mounted) setState(() {});
+    if (!(prefs!.getBool('asked_install') ?? false)) _askInstallPermission();
+  }
+
+  Future<void> _save() async =>
+      prefs?.setString('sites', jsonEncode(sites.map((e) => e.toJson()).toList()));
+
+  Future<void> _askInstallPermission() async {
+    await prefs!.setBool('asked_install', true);
+    if (await Permission.requestInstallPackages.isGranted || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('إذن تثبيت التطبيقات'),
+        content: const Text('البرنامج محتاج إذن تثبيت التطبيقات علشان يقدر يحدّث نفسه لما تنزل نسخة جديدة.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('لاحقًا')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('السماح')),
+        ],
+      ),
+    );
+    if (ok == true) await Permission.requestInstallPackages.request();
+  }
+
+  void _msg(String t) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(t)));
+
+  Future<void> _editSite([Site? site]) async {
+    final name = TextEditingController(text: site?.name ?? '');
+    final url = TextEditingController(text: site?.url ?? '');
+    final res = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(site == null ? 'إضافة موقع' : 'تعديل الموقع'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم الموقع')),
+          const SizedBox(height: 8),
+          TextField(
+            controller: url,
+            textDirection: TextDirection.ltr,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(labelText: 'رابط الموقع', hintText: 'example.com'),
+          ),
+        ]),
+        actions: [
+          if (site != null)
+            TextButton(
+              onPressed: () => Navigator.pop(c, 'delete'),
+              child: const Text('حذف', style: TextStyle(color: Colors.red)),
+            ),
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(c, 'save'), child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (res == 'delete' && site != null) {
+      setState(() {
+        sites.remove(site);
+        ctrls.remove(site)?.dispose();
+      });
+    } else if (res == 'save') {
+      if (url.text.trim().isEmpty) return _msg('اكتب رابط الموقع');
+      final u = normalizeUrl(url.text);
+      final n = name.text.trim().isEmpty ? Uri.parse(u).host : name.text.trim();
+      setState(() {
+        if (site == null) {
+          final s = Site(n, u, 0);
+          sites.add(s);
+          ctrls[s] = TextEditingController();
+        } else {
+          site
+            ..name = n
+            ..url = u;
+        }
+      });
+    }
+    _save();
+  }
+
+  Future<void> _open(Site s) async {
+    final ok = await launchUrl(Uri.parse(s.url), mode: LaunchMode.externalApplication);
+    if (!ok && mounted) _msg('تعذّر فتح الموقع');
+  }
+
+  // ================= التحديث =================
+  bool _newer(String a, String b) {
+    final x = a.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final y = b.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    for (var i = 0; i < 3; i++) {
+      final p = i < x.length ? x[i] : 0, q = i < y.length ? y[i] : 0;
+      if (p != q) return p > q;
+    }
+    return false;
+  }
+
+  Future<void> _update() async {
+    if (updating) return;
+    if (repo.isEmpty) return _msg('التحديث يعمل فقط مع النسخة المبنية من GitHub');
+    setState(() => updating = true);
+    try {
+      final r = await http
+          .get(Uri.parse('https://api.github.com/repos/$repo/releases/latest'))
+          .timeout(const Duration(seconds: 20));
+      if (r.statusCode == 404) {
+        throw 'لم يتم العثور على إصدار. تأكد أن المستودع Public';
+      }
+      if (r.statusCode != 200) throw 'خطأ من السيرفر (${r.statusCode})';
+      final j = jsonDecode(r.body);
+      final latest = (j['tag_name'] as String).replaceFirst('v', '');
+      if (!_newer(latest, version)) {
+        _msg('أنت على آخر إصدار ($version)');
+        return;
+      }
+      final asset = (j['assets'] as List)
+          .firstWhere((a) => (a['name'] as String).endsWith('.apk'), orElse: () => null);
+      if (asset == null) throw 'لا يوجد ملف APK في الإصدار';
+      if (!mounted) return;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('تحديث متاح'),
+          content: Text('النسخة الجديدة $latest\nنسختك الحالية $version'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('تحديث')),
+          ],
+        ),
+      );
+      if (go != true) return;
+      if (!await Permission.requestInstallPackages.isGranted) {
+        await Permission.requestInstallPackages.request();
+        if (!await Permission.requestInstallPackages.isGranted) {
+          throw 'لازم تسمح بإذن تثبيت التطبيقات';
+        }
+      }
+      final file = await _download(asset['browser_download_url'], latest);
+      if (file == null) return;
+      final res = await OpenFilex.open(file.path,
+          type: 'application/vnd.android.package-archive');
+      if (res.type != ResultType.done) throw 'تعذّر فتح ملف التثبيت: ${res.message}';
+    } catch (e) {
+      if (e is SocketException || e is http.ClientException || e.toString().contains('Timeout')) {
+        if (mounted) _msg('لا يوجد اتصال بالإنترنت');
+        return;
+      }
+      if (mounted) _msg(e.toString());
+    } finally {
+      if (mounted) setState(() => updating = false);
+    }
+  }
+
+  Future<File?> _download(String url, String ver) async {
+    final progress = ValueNotifier<double?>(null);
+    var cancelled = false;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        title: const Text('جاري التحميل...'),
+        content: ValueListenableBuilder<double?>(
+          valueListenable: progress,
+          builder: (_, v, __) => Column(mainAxisSize: MainAxisSize.min, children: [
+            LinearProgressIndicator(value: v),
+            const SizedBox(height: 10),
+            Text(v == null ? '' : '${(v * 100).toStringAsFixed(0)}%'),
+          ]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              cancelled = true;
+              Navigator.pop(c);
+            },
+            child: const Text('إلغاء'),
+          ),
+        ],
+      ),
+    );
+    final client = http.Client();
+    try {
+      final resp = await client.send(http.Request('GET', Uri.parse(url)));
+      if (resp.statusCode != 200) throw 'فشل التحميل (${resp.statusCode})';
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/makasbi-$ver.apk');
+      final sink = file.openWrite();
+      final len = resp.contentLength ?? 0;
+      var got = 0;
+      await for (final chunk in resp.stream) {
+        if (cancelled) break;
+        sink.add(chunk);
+        got += chunk.length;
+        if (len > 0) progress.value = got / len;
+      }
+      await sink.close();
+      if (cancelled) {
+        await file.delete();
+        return null;
+      }
+      if (mounted) Navigator.pop(context);
+      return file;
+    } catch (e) {
+      if (!cancelled && mounted) Navigator.pop(context);
+      rethrow;
+    } finally {
+      client.close();
+    }
+  }
+
+  // ================= الواجهة =================
+  @override
+  Widget build(BuildContext context) {
+    final w = MediaQuery.of(context).size.width;
+    final cols = (w / 125).floor().clamp(2, 6);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('مكاسبي', style: const TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
+        actions: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: updating
+                ? const SizedBox(
+                    width: 48,
+                    child: Center(
+                        child: SizedBox(
+                            width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))))
+                : IconButton(
+                    tooltip: 'تحديث البرنامج',
+                    icon: const Icon(Icons.system_update_rounded),
+                    onPressed: _update,
+                  ),
+          ),
+        ],
+      ),
+      body: GestureDetector(
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: GridView.builder(
+          padding: const EdgeInsets.all(12),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 0.72,
+          ),
+          itemCount: sites.length + 1,
+          itemBuilder: (_, i) => i == sites.length ? _addCard() : _siteCard(sites[i]),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF15803D), Color(0xFF22C55E)]),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(children: [
+            const Icon(Icons.account_balance_wallet_rounded, color: Colors.white),
+            const SizedBox(width: 10),
+            const Text('الإجمالي',
+                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+            const Spacer(),
+            Text('\$${fmt(total)}',
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _card({required Widget child}) => Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: const [BoxShadow(color: Color(0x14000000), blurRadius: 8, offset: Offset(0, 3))],
+        ),
+        child: child,
+      );
+
+  Widget _addCard() => InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => _editSite(),
+        child: _card(
+          child: const Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.add_circle_rounded, size: 46, color: Color(0xFF16A34A)),
+              SizedBox(height: 6),
+              Text('إضافة موقع'),
+            ]),
+          ),
+        ),
+      );
+
+  Widget _siteCard(Site s) => _card(
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(children: [
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => _open(s),
+                onLongPress: () => _editSite(s),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.network(
+                      s.iconUrl,
+                      width: 52,
+                      height: 52,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => Container(
+                        width: 52,
+                        height: 52,
+                        color: const Color(0xFFDCFCE7),
+                        alignment: Alignment.center,
+                        child: Text(s.name.isEmpty ? '?' : s.name[0].toUpperCase(),
+                            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(s.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                ]),
+              ),
+            ),
+            TextField(
+              controller: ctrls[s],
+              textAlign: TextAlign.center,
+              textDirection: TextDirection.ltr,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*'))],
+              decoration: InputDecoration(
+                isDense: true,
+                prefixText: '\$ ',
+                hintText: '0',
+                filled: true,
+                fillColor: const Color(0xFFF0FDF4),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+              ),
+              onChanged: (v) {
+                setState(() => s.amount = double.tryParse(v) ?? 0);
+                _save();
+              },
+            ),
+          ]),
+        ),
+      );
+}
