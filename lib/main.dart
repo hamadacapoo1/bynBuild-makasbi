@@ -27,6 +27,7 @@ const defaultSites = [
 ];
 
 double? rubPerUsd; // سعر الدولار بالروبل
+double? egpPerUsd; // سعر الدولار بالجنيه المصري
 
 /// يحوّل الرصيد المقروء لدولار حسب عملة الموقع (null لو سعر الروبل مش متاح)
 double? toUsd(Site s, double v) =>
@@ -259,16 +260,33 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _loadRate() async {
     rubPerUsd = prefs!.getDouble('rub_rate');
+    egpPerUsd = prefs!.getDouble('egp_rate');
     try {
       final r = await http
           .get(Uri.parse('https://open.er-api.com/v6/latest/USD'))
           .timeout(const Duration(seconds: 10));
-      final v = (jsonDecode(r.body)['rates']?['RUB'] as num?)?.toDouble();
+      final rates = jsonDecode(r.body)['rates'];
+      final v = (rates?['RUB'] as num?)?.toDouble();
       if (v != null && v > 0) {
         rubPerUsd = v;
         await prefs!.setDouble('rub_rate', v);
       }
+      final e = (rates?['EGP'] as num?)?.toDouble();
+      if (e != null && e > 0) {
+        egpPerUsd = e;
+        await prefs!.setDouble('egp_rate', e);
+      }
     } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  /// القيمة بالجنيه المصري (قطع من غير تقريب لحد رقمين عشريين)
+  String? get totalEgp {
+    final r = egpPerUsd;
+    if (r == null) return null;
+    final t = (total * r).toStringAsFixed(6);
+    final d = t.indexOf('.');
+    return t.substring(0, d + 3);
   }
 
   Future<void> _refreshBalances({bool silent = false}) async {
@@ -738,9 +756,17 @@ class _HomePageState extends State<HomePage> {
               Flexible(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: Text('\$${fmtBal(total)}',
-                      textDirection: TextDirection.ltr,
-                      style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+                  child: Row(mainAxisSize: MainAxisSize.min, textDirection: TextDirection.ltr, children: [
+                    Text('\$${fmtBal(total)}',
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+                    if (totalEgp != null) ...[
+                      const SizedBox(width: 8),
+                      Text('≈ ${totalEgp!} ج.م',
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w600)),
+                    ],
+                  ]),
                 ),
               ),
               const SizedBox(width: 10),
