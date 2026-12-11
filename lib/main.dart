@@ -12,6 +12,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'browser.dart';
+import 'subscription.dart';
 
 const repo = String.fromEnvironment('REPO');
 
@@ -115,6 +116,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _load() async {
     prefs = await SharedPreferences.getInstance();
+    await Sub.init();
     final raw = prefs!.getString('sites');
     if (raw != null) {
       sites = (jsonDecode(raw) as List).map((e) => Site.fromJson(e)).toList();
@@ -232,6 +234,9 @@ class _HomePageState extends State<HomePage> {
       .showSnackBar(SnackBar(content: Text(t)));
 
   Future<void> _editSite([Site? site]) async {
+    if (site == null && !await requireSub(context)) return;
+    if (!mounted) return;
+    setState(() {}); // تحديث شارة الاشتراك
     final name = TextEditingController(text: site?.name ?? '');
     final url = TextEditingController(text: site?.url ?? '');
     final page = TextEditingController(text: site?.page ?? '');
@@ -320,6 +325,8 @@ class _HomePageState extends State<HomePage> {
     } else if (res == 'save') {
       if (url.text.trim().isEmpty) return _msg('اكتب رابط الموقع');
       final u = normalizeUrl(url.text);
+      // تغيير رابط موقع موجود = زي إضافة موقع جديد
+      if (site != null && baseHost(u) != baseHost(site.url) && !await requireSub(context)) return;
       final n = name.text.trim().isEmpty ? Uri.parse(u).host : name.text.trim();
       final pg = page.text.trim().isEmpty ? null : normalizeUrl(page.text);
       final w = wd.text.trim().isEmpty ? null : normalizeUrl(wd.text);
@@ -567,16 +574,12 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
               const SizedBox(width: 10),
-              FilledButton.icon(
-                onPressed: _openWithdraw,
-                icon: const Icon(Icons.payments_rounded, size: 18),
-                label: const Text('السحب'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.white,
-                  foregroundColor: const Color(0xFF15803D),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  visualDensity: VisualDensity.compact,
-                ),
+              GlowButton(
+                label: 'السحب',
+                icon: Icons.north_east_rounded,
+                onTap: _openWithdraw,
+                colors: const [Color(0xFFF59E0B), Color(0xFFFBBF24)],
+                dense: true,
               ),
             ]),
           ),
@@ -620,11 +623,25 @@ class _HomePageState extends State<HomePage> {
         borderRadius: BorderRadius.circular(16),
         onTap: () => _editSite(),
         child: _card(
-          child: const Center(
+          child: Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.add_circle_rounded, size: 46, color: Color(0xFF16A34A)),
-              SizedBox(height: 6),
-              Text('إضافة موقع'),
+              const Icon(Icons.add_circle_rounded, size: 46, color: Color(0xFF16A34A)),
+              const SizedBox(height: 6),
+              const Text('إضافة موقع'),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [Color(0xFFF59E0B), Color(0xFFFBBF24)]),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.workspace_premium_rounded, size: 12, color: Colors.white),
+                  const SizedBox(width: 3),
+                  Text(Sub.active ? 'باقي ${Sub.daysLeft} يوم' : 'اشتراك شهري',
+                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                ]),
+              ),
             ]),
           ),
         ),
@@ -782,10 +799,11 @@ class _WithdrawPageState extends State<WithdrawPage> {
                     ),
                     SizedBox(
                       width: double.infinity,
-                      child: FilledButton(
-                        onPressed: () => _go(s),
-                        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
-                        child: const Text('السحب'),
+                      child: GlowButton(
+                        label: 'السحب',
+                        icon: Icons.north_east_rounded,
+                        onTap: () => _go(s),
+                        dense: true,
                       ),
                     ),
                   ]),
