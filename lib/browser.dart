@@ -511,6 +511,10 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
           ..balanceUrl = null;
         widget.onUpdate();
         _msg('تم إيقاف القراءة التلقائية');
+      case 'wd':
+        site.withdraw = t.url;
+        widget.onUpdate();
+        _msg('تم حفظ الصفحة دي كصفحة السحب');
       case 'autoon':
         site.selector = null;
         widget.onUpdate();
@@ -622,6 +626,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
                 const PopupMenuItem(value: 'copy', child: Text('نسخ الرابط')),
                 const PopupMenuItem(value: 'ext', child: Text('فتح في متصفح خارجي')),
                 const PopupMenuItem(value: 'pick', child: Text('تحديد الرصيد من الصفحة')),
+                const PopupMenuItem(value: 'wd', child: Text('حفظ الصفحة دي كصفحة السحب')),
                 if (site.auto)
                   const PopupMenuItem(value: 'noauto', child: Text('إيقاف قراءة الرصيد التلقائية')),
                 if (site.off)

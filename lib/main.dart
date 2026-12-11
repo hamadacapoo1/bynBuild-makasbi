@@ -15,12 +15,12 @@ import 'browser.dart';
 
 const repo = String.fromEnvironment('REPO');
 
-// [الاسم، الرابط، صفحة الرصيد، العملة]
+// [الاسم، الرابط، صفحة الرصيد، العملة، صفحة السحب]
 const defaultSites = [
-  ['PR Social', 'https://pr.social/?ref=8645fc71', 'https://pr.social/dashboard', 'USD'],
-  ['تفاعل', 'https://tfa3al.com/?ref=1D8F462E', 'https://tfa3al.com/earn', 'USD'],
-  ['VieFaucet', 'https://viefaucet.com?r=668bf78133803bd06aeaa479', 'https://viefaucet.com/app/dashboard', 'USD'],
-  ['Aviso', 'https://aviso.bz/tasks-youtube', 'https://aviso.bz/tasks-youtube', 'RUB'],
+  ['PR Social', 'https://pr.social/?ref=8645fc71', 'https://pr.social/dashboard', 'USD', 'https://pr.social/withdraw'],
+  ['تفاعل', 'https://tfa3al.com/?ref=1D8F462E', 'https://tfa3al.com/earn', 'USD', 'https://tfa3al.com/withdraw'],
+  ['VieFaucet', 'https://viefaucet.com?r=668bf78133803bd06aeaa479', 'https://viefaucet.com/app/dashboard', 'USD', 'https://viefaucet.com/app/withdraw'],
+  ['Aviso', 'https://aviso.bz/tasks-youtube', 'https://aviso.bz/tasks-youtube', 'RUB', 'https://aviso.bz/payment'],
 ];
 
 double? rubPerUsd; // سعر الدولار بالروبل
@@ -63,18 +63,19 @@ class Site {
   String? selector; // مكان الرصيد في صفحة الموقع
   String? balanceUrl; // الصفحة اللي اتلقط منها الرصيد
   String? page; // صفحة الرصيد اللي البرنامج يدوّر فيها
+  String? withdraw; // صفحة السحب
   String currency; // USD أو RUB
   Site(this.name, this.url, this.amount,
-      {this.selector, this.balanceUrl, this.page, this.currency = 'USD'});
+      {this.selector, this.balanceUrl, this.page, this.withdraw, this.currency = 'USD'});
 
   bool get auto => selector != null && selector!.isNotEmpty; // بيتقري تلقائي
   bool get off => selector == ''; // المستخدم وقّف القراءة التلقائية
 
   Map<String, dynamic> toJson() =>
-      {'n': name, 'u': url, 'a': amount, 's': selector, 'b': balanceUrl, 'p': page, 'c': currency};
+      {'n': name, 'u': url, 'a': amount, 's': selector, 'b': balanceUrl, 'p': page, 'w': withdraw, 'c': currency};
   factory Site.fromJson(Map<String, dynamic> j) => Site(
       j['n'] ?? '', j['u'] ?? '', (j['a'] ?? 0).toDouble(),
-      selector: j['s'], balanceUrl: j['b'], page: j['p'], currency: j['c'] ?? 'USD');
+      selector: j['s'], balanceUrl: j['b'], page: j['p'], withdraw: j['w'], currency: j['c'] ?? 'USD');
 
   String get host => Uri.tryParse(url)?.host ?? url;
   String get iconUrl => 'https://www.google.com/s2/favicons?sz=128&domain=$host';
@@ -134,6 +135,21 @@ class _HomePageState extends State<HomePage> {
         }
       }
       await prefs!.setBool('defaults_v2', true);
+    }
+    if (!(prefs!.getBool('defaults_v3') ?? false)) {
+      for (final d in defaultSites) {
+        for (final s in sites.where((s) => baseHost(s.url) == baseHost(d[1]))) {
+          s.withdraw ??= d[4];
+        }
+      }
+      await prefs!.setBool('defaults_v3', true);
+    }
+    if (!(prefs!.getBool('defaults_v4') ?? false)) {
+      // تصحيح صفحة السحب القديمة بتاعة Aviso
+      for (final s in sites.where((s) => s.withdraw == 'https://aviso.bz/pay')) {
+        s.withdraw = 'https://aviso.bz/payment';
+      }
+      await prefs!.setBool('defaults_v4', true);
     }
     await _save();
     for (final s in sites) {
@@ -219,6 +235,7 @@ class _HomePageState extends State<HomePage> {
     final name = TextEditingController(text: site?.name ?? '');
     final url = TextEditingController(text: site?.url ?? '');
     final page = TextEditingController(text: site?.page ?? '');
+    final wd = TextEditingController(text: site?.withdraw ?? '');
     var cur = site?.currency ?? 'USD';
     final res = await showDialog<String>(
       context: context,
@@ -239,6 +256,13 @@ class _HomePageState extends State<HomePage> {
             textDirection: TextDirection.ltr,
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(labelText: 'صفحة الرصيد (اختياري)'),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: wd,
+            textDirection: TextDirection.ltr,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(labelText: 'صفحة السحب (اختياري)'),
           ),
           const SizedBox(height: 8),
           Row(children: [
@@ -298,9 +322,10 @@ class _HomePageState extends State<HomePage> {
       final u = normalizeUrl(url.text);
       final n = name.text.trim().isEmpty ? Uri.parse(u).host : name.text.trim();
       final pg = page.text.trim().isEmpty ? null : normalizeUrl(page.text);
+      final w = wd.text.trim().isEmpty ? null : normalizeUrl(wd.text);
       setState(() {
         if (site == null) {
-          final s = Site(n, u, 0, page: pg, currency: cur);
+          final s = Site(n, u, 0, page: pg, withdraw: w, currency: cur);
           sites.add(s);
           ctrls[s] = TextEditingController();
         } else {
@@ -309,6 +334,7 @@ class _HomePageState extends State<HomePage> {
             ..name = n
             ..url = u
             ..page = pg
+            ..withdraw = w
             ..currency = cur;
           if (changed && site.auto) site.selector = null; // يدوّر تاني بالإعدادات الجديدة
         }
@@ -318,9 +344,17 @@ class _HomePageState extends State<HomePage> {
     _save();
   }
 
-  void _open(Site s) => Navigator.push(
+  /// يفتح المتصفح على الموقع (أو على رابط معيّن زي صفحة السحب)
+  Future<void> _open(Site s, [String? url]) => Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => BrowserPage(site: s, onUpdate: () => _siteChanged(s))),
+        MaterialPageRoute(
+            builder: (_) => BrowserPage(
+                site: s, onUpdate: () => _siteChanged(s), restoreTabs: url == null ? null : [url])),
+      );
+
+  void _openWithdraw() => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => WithdrawPage(sites: sites, open: _open)),
       );
 
   /// لو البرنامج اتقفل وهو فاتح المتصفح، يرجّعه لنفس الصفحات
@@ -524,9 +558,26 @@ class _HomePageState extends State<HomePage> {
               const Text('الرصيد',
                   style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
               const Spacer(),
-              Text('\$${fmt(total)}',
-                  textDirection: TextDirection.ltr,
-                  style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text('\$${fmt(total)}',
+                      textDirection: TextDirection.ltr,
+                      style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              FilledButton.icon(
+                onPressed: _openWithdraw,
+                icon: const Icon(Icons.payments_rounded, size: 18),
+                label: const Text('السحب'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: const Color(0xFF15803D),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
             ]),
           ),
           if (refreshing)
@@ -645,4 +696,102 @@ class _HomePageState extends State<HomePage> {
           ]),
         ),
       );
+}
+
+// ================= صفحة السحب =================
+class WithdrawPage extends StatefulWidget {
+  final List<Site> sites;
+  final Future<void> Function(Site, [String?]) open;
+  const WithdrawPage({super.key, required this.sites, required this.open});
+  @override
+  State<WithdrawPage> createState() => _WithdrawPageState();
+}
+
+class _WithdrawPageState extends State<WithdrawPage> {
+  Future<void> _go(Site s) async {
+    final has = s.withdraw != null;
+    if (!has) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        duration: Duration(seconds: 6),
+        content: Text('صفحة السحب مش متحددة لسه: افتح صفحة السحب في الموقع، '
+            'وبعدين من قايمة ⋮ اختار "حفظ الصفحة دي كصفحة السحب"'),
+      ));
+    }
+    await widget.open(s, s.withdraw ?? s.url);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cols = (MediaQuery.of(context).size.width / 125).floor().clamp(2, 6);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('السحب', style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
+      ),
+      body: widget.sites.isEmpty
+          ? const Center(child: Text('مفيش مواقع متضافة'))
+          : GridView.builder(
+              padding: const EdgeInsets.all(12),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: cols,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 0.72,
+              ),
+              itemCount: widget.sites.length,
+              itemBuilder: (_, i) {
+                final s = widget.sites[i];
+                return Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: const [BoxShadow(color: Color(0x14000000), blurRadius: 8, offset: Offset(0, 3))],
+                  ),
+                  child: Column(children: [
+                    Expanded(
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Image.network(
+                            s.iconUrl,
+                            width: 52,
+                            height: 52,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => Container(
+                              width: 52,
+                              height: 52,
+                              color: const Color(0xFFDCFCE7),
+                              alignment: Alignment.center,
+                              child: Text(s.name.isEmpty ? '?' : s.name[0].toUpperCase(),
+                                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(s.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                        const SizedBox(height: 2),
+                        Text('\$${fmt(s.amount)}',
+                            textDirection: TextDirection.ltr,
+                            style: const TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.bold)),
+                      ]),
+                    ),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: () => _go(s),
+                        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                        child: const Text('السحب'),
+                      ),
+                    ),
+                  ]),
+                );
+              },
+            ),
+    );
+  }
 }
