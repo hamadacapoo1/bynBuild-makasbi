@@ -212,13 +212,14 @@ class _BrowserPageState extends State<BrowserPage> {
         await Future.delayed(Duration(milliseconds: d));
         if (site.auto || site.off || tab.c == null) return;
         final r = await detectBalance(tab.c!);
-        if (r != null) {
+        final usd = r == null ? null : toUsd(site, r.$1);
+        if (r != null && usd != null) {
           site
-            ..amount = r.$1
+            ..amount = usd
             ..selector = r.$2
             ..balanceUrl = r.$3;
           widget.onUpdate();
-          _msg('تم التقاط الرصيد تلقائيًا: ${fmt(r.$1)}');
+          _msg('تم التقاط الرصيد تلقائيًا: \$${fmt(usd)}');
           return;
         }
       }
@@ -228,7 +229,8 @@ class _BrowserPageState extends State<BrowserPage> {
     for (final d in [1500, 4000]) {
       await Future.delayed(Duration(milliseconds: d));
       try {
-        final v = parseAmount((await tab.c?.evaluateJavascript(source: readJs(sel)))?.toString());
+        final raw = parseAmount((await tab.c?.evaluateJavascript(source: readJs(sel)))?.toString());
+        final v = raw == null ? null : toUsd(site, raw);
         if (v != null) {
           if (v != site.amount) {
             site.amount = v;
@@ -252,16 +254,23 @@ class _BrowserPageState extends State<BrowserPage> {
 
   Future<void> _onPicked(List<dynamic> a) async {
     _ss(() => picking = false);
-    final v = parseAmount(a.length > 1 ? a[1]?.toString() : null);
-    if (v == null) {
+    final raw = parseAmount(a.length > 1 ? a[1]?.toString() : null);
+    if (raw == null) {
       _msg('مفيش رقم في الجزء ده، جرّب تاني واضغط على رقم الرصيد نفسه');
+      return;
+    }
+    final v = toUsd(site, raw);
+    if (v == null) {
+      _msg('محتاج نت علشان أجيب سعر الروبل، جرّب تاني');
       return;
     }
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('قراءة الرصيد'),
-        content: Text('الرصيد اللي اتقرا: ${fmt(v)}\nأحفظه وأقراه تلقائيًا بعد كده؟'),
+        content: Text(site.currency == 'RUB'
+            ? 'الرصيد اللي اتقرا: ${fmt(raw)} ₽ = \$${fmt(v)}\nأحفظه وأقراه تلقائيًا بعد كده؟'
+            : 'الرصيد اللي اتقرا: \$${fmt(v)}\nأحفظه وأقراه تلقائيًا بعد كده؟'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('لا')),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),

@@ -15,12 +15,19 @@ import 'browser.dart';
 
 const repo = String.fromEnvironment('REPO');
 
+// [الاسم، الرابط، صفحة الرصيد، العملة]
 const defaultSites = [
-  ['PR Social', 'https://pr.social/?ref=8645fc71'],
-  ['تفاعل', 'https://tfa3al.com/?ref=1D8F462E'],
-  ['VieFaucet', 'https://viefaucet.com?r=668bf78133803bd06aeaa479'],
-  ['Aviso', 'https://aviso.bz/tasks-youtube'],
+  ['PR Social', 'https://pr.social/?ref=8645fc71', 'https://pr.social/dashboard', 'USD'],
+  ['تفاعل', 'https://tfa3al.com/?ref=1D8F462E', 'https://tfa3al.com/earn', 'USD'],
+  ['VieFaucet', 'https://viefaucet.com?r=668bf78133803bd06aeaa479', 'https://viefaucet.com/app/dashboard', 'USD'],
+  ['Aviso', 'https://aviso.bz/tasks-youtube', 'https://aviso.bz/tasks-youtube', 'RUB'],
 ];
+
+double? rubPerUsd; // سعر الدولار بالروبل
+
+/// يحوّل الرصيد المقروء لدولار حسب عملة الموقع (null لو سعر الروبل مش متاح)
+double? toUsd(Site s, double v) =>
+    s.currency == 'RUB' ? (rubPerUsd == null ? null : v / rubPerUsd!) : v;
 
 void main() => runApp(const MakasbiApp());
 
@@ -54,16 +61,20 @@ class Site {
   String url;
   double amount;
   String? selector; // مكان الرصيد في صفحة الموقع
-  String? balanceUrl; // الصفحة اللي فيها الرصيد
-  Site(this.name, this.url, this.amount, {this.selector, this.balanceUrl});
+  String? balanceUrl; // الصفحة اللي اتلقط منها الرصيد
+  String? page; // صفحة الرصيد اللي البرنامج يدوّر فيها
+  String currency; // USD أو RUB
+  Site(this.name, this.url, this.amount,
+      {this.selector, this.balanceUrl, this.page, this.currency = 'USD'});
 
   bool get auto => selector != null && selector!.isNotEmpty; // بيتقري تلقائي
   bool get off => selector == ''; // المستخدم وقّف القراءة التلقائية
 
-  Map<String, dynamic> toJson() => {'n': name, 'u': url, 'a': amount, 's': selector, 'b': balanceUrl};
+  Map<String, dynamic> toJson() =>
+      {'n': name, 'u': url, 'a': amount, 's': selector, 'b': balanceUrl, 'p': page, 'c': currency};
   factory Site.fromJson(Map<String, dynamic> j) => Site(
       j['n'] ?? '', j['u'] ?? '', (j['a'] ?? 0).toDouble(),
-      selector: j['s'], balanceUrl: j['b']);
+      selector: j['s'], balanceUrl: j['b'], page: j['p'], currency: j['c'] ?? 'USD');
 
   String get host => Uri.tryParse(url)?.host ?? url;
   String get iconUrl => 'https://www.google.com/s2/favicons?sz=128&domain=$host';
@@ -91,6 +102,7 @@ class _HomePageState extends State<HomePage> {
   String version = '';
   bool updating = false;
   bool refreshing = false;
+  String? newVer; // رقم الإصدار الجديد لو موجود
 
   double get total => sites.fold(0, (s, e) => s + e.amount);
 
@@ -113,8 +125,17 @@ class _HomePageState extends State<HomePage> {
         if (!hosts.contains(s.host)) sites.add(s);
       }
       await prefs!.setBool('defaults_v1', true);
-      await _save();
     }
+    if (!(prefs!.getBool('defaults_v2') ?? false)) {
+      for (final d in defaultSites) {
+        for (final s in sites.where((s) => baseHost(s.url) == baseHost(d[1]))) {
+          s.page ??= d[2];
+          s.currency = d[3];
+        }
+      }
+      await prefs!.setBool('defaults_v2', true);
+    }
+    await _save();
     for (final s in sites) {
       ctrls[s] = TextEditingController(text: s.amount == 0 ? '' : fmt(s.amount));
     }
@@ -122,7 +143,23 @@ class _HomePageState extends State<HomePage> {
     version = info.version;
     if (mounted) setState(() {});
     if (!(prefs!.getBool('asked_install') ?? false)) await _askInstallPermission();
+    _update(silent: true);
+    await _loadRate();
     _refreshBalances();
+  }
+
+  Future<void> _loadRate() async {
+    rubPerUsd = prefs!.getDouble('rub_rate');
+    try {
+      final r = await http
+          .get(Uri.parse('https://open.er-api.com/v6/latest/USD'))
+          .timeout(const Duration(seconds: 10));
+      final v = (jsonDecode(r.body)['rates']?['RUB'] as num?)?.toDouble();
+      if (v != null && v > 0) {
+        rubPerUsd = v;
+        await prefs!.setDouble('rub_rate', v);
+      }
+    } catch (_) {}
   }
 
   Future<void> _refreshBalances() async {
@@ -131,15 +168,16 @@ class _HomePageState extends State<HomePage> {
     setState(() => refreshing = true);
     for (final s in list) {
       final r = await readBalanceHeadless(
-          s.auto ? (s.balanceUrl ?? s.url) : s.url, s.auto ? s.selector : null);
-      if (r != null && mounted && !s.off) {
+          s.auto ? (s.balanceUrl ?? s.page ?? s.url) : (s.page ?? s.url), s.auto ? s.selector : null);
+      final usd = r == null ? null : toUsd(s, r.$1);
+      if (r != null && usd != null && mounted && !s.off) {
         setState(() {
-          s.amount = r.$1;
+          s.amount = usd;
           if (!s.auto) {
             s.selector = r.$2;
             s.balanceUrl = r.$3;
           }
-          ctrls[s]?.text = fmt(r.$1);
+          ctrls[s]?.text = fmt(usd);
         });
       }
     }
@@ -179,9 +217,11 @@ class _HomePageState extends State<HomePage> {
   Future<void> _editSite([Site? site]) async {
     final name = TextEditingController(text: site?.name ?? '');
     final url = TextEditingController(text: site?.url ?? '');
+    final page = TextEditingController(text: site?.page ?? '');
+    var cur = site?.currency ?? 'USD';
     final res = await showDialog<String>(
       context: context,
-      builder: (c) => AlertDialog(
+      builder: (c) => StatefulBuilder(builder: (c, ss) => AlertDialog(
         title: Text(site == null ? 'إضافة موقع' : 'تعديل الموقع'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم الموقع')),
@@ -192,6 +232,33 @@ class _HomePageState extends State<HomePage> {
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(labelText: 'رابط الموقع', hintText: 'example.com'),
           ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: page,
+            textDirection: TextDirection.ltr,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(labelText: 'صفحة الرصيد (اختياري)'),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            const Text('عملة الموقع:'),
+            const SizedBox(width: 12),
+            DropdownButton<String>(
+              value: cur,
+              items: const [
+                DropdownMenuItem(value: 'USD', child: Text('دولار \$')),
+                DropdownMenuItem(value: 'RUB', child: Text('روبل ₽')),
+              ],
+              onChanged: (v) => ss(() => cur = v ?? 'USD'),
+            ),
+          ]),
+          if (cur == 'RUB')
+            Text(
+              rubPerUsd == null
+                  ? 'سعر الروبل هيتجاب أول ما النت يشتغل'
+                  : 'الرصيد هيتحوّل لدولار (1\$ = ${fmt(rubPerUsd!)} ₽)',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
         ]),
         actions: [
           if (site?.auto ?? false)
@@ -212,12 +279,13 @@ class _HomePageState extends State<HomePage> {
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('إلغاء')),
           FilledButton(onPressed: () => Navigator.pop(c, 'save'), child: const Text('حفظ')),
         ],
-      ),
+      )),
     );
     if ((res == 'noauto' || res == 'autoon') && site != null) {
       setState(() => site
         ..selector = res == 'noauto' ? '' : null
-        ..balanceUrl = null);
+        ..balanceUrl = null
+        ..currency = cur);
       if (res == 'autoon') _refreshBalances();
     } else if (res == 'delete' && site != null) {
       setState(() {
@@ -228,17 +296,23 @@ class _HomePageState extends State<HomePage> {
       if (url.text.trim().isEmpty) return _msg('اكتب رابط الموقع');
       final u = normalizeUrl(url.text);
       final n = name.text.trim().isEmpty ? Uri.parse(u).host : name.text.trim();
+      final pg = page.text.trim().isEmpty ? null : normalizeUrl(page.text);
       setState(() {
         if (site == null) {
-          final s = Site(n, u, 0);
+          final s = Site(n, u, 0, page: pg, currency: cur);
           sites.add(s);
           ctrls[s] = TextEditingController();
         } else {
+          final changed = site.currency != cur || site.page != pg;
           site
             ..name = n
-            ..url = u;
+            ..url = u
+            ..page = pg
+            ..currency = cur;
+          if (changed && site.auto) site.selector = null; // يدوّر تاني بالإعدادات الجديدة
         }
       });
+      _refreshBalances();
     }
     _save();
   }
@@ -259,9 +333,13 @@ class _HomePageState extends State<HomePage> {
     return false;
   }
 
-  Future<void> _update() async {
+  /// silent = فحص تلقائي عند فتح البرنامج: مش بيظهر حاجة إلا لو فيه إصدار جديد
+  Future<void> _update({bool silent = false}) async {
     if (updating) return;
-    if (repo.isEmpty) return _msg('التحديث يعمل فقط مع النسخة المبنية من GitHub');
+    if (repo.isEmpty) {
+      if (!silent) _msg('التحديث يعمل فقط مع النسخة المبنية من GitHub');
+      return;
+    }
     setState(() => updating = true);
     try {
       final r = await http
@@ -274,9 +352,10 @@ class _HomePageState extends State<HomePage> {
       final j = jsonDecode(r.body);
       final latest = (j['tag_name'] as String).replaceFirst('v', '');
       if (!_newer(latest, version)) {
-        _msg('أنت على آخر إصدار ($version)');
+        if (!silent) _msg('أنت على آخر إصدار ($version)');
         return;
       }
+      if (mounted) setState(() => newVer = latest);
       final asset = (j['assets'] as List)
           .firstWhere((a) => (a['name'] as String).endsWith('.apk'), orElse: () => null);
       if (asset == null) throw 'لا يوجد ملف APK في الإصدار';
@@ -284,11 +363,13 @@ class _HomePageState extends State<HomePage> {
       final go = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
-          title: const Text('تحديث متاح'),
-          content: Text('النسخة الجديدة $latest\nنسختك الحالية $version'),
+          icon: const Icon(Icons.system_update_rounded, size: 40, color: Color(0xFF16A34A)),
+          title: const Text('في إصدار جديد'),
+          content: Text('نزل إصدار جديد من البرنامج ($latest)\nنسختك الحالية $version\n\nتحب تحمّله وتحدّث دلوقتي؟',
+              textAlign: TextAlign.center),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('تحديث')),
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('بعدين')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('تحميل')),
           ],
         ),
       );
@@ -305,6 +386,7 @@ class _HomePageState extends State<HomePage> {
           type: 'application/vnd.android.package-archive');
       if (res.type != ResultType.done) throw 'تعذّر فتح ملف التثبيت: ${res.message}';
     } catch (e) {
+      if (silent) return;
       if (e is SocketException || e is http.ClientException || e.toString().contains('Timeout')) {
         if (mounted) _msg('لا يوجد اتصال بالإنترنت');
         return;
@@ -392,8 +474,12 @@ class _HomePageState extends State<HomePage> {
                             width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))))
                 : IconButton(
                     tooltip: 'تحديث البرنامج',
-                    icon: const Icon(Icons.system_update_rounded),
-                    onPressed: _update,
+                    icon: Badge(
+                      isLabelVisible: newVer != null,
+                      smallSize: 9,
+                      child: const Icon(Icons.system_update_rounded),
+                    ),
+                    onPressed: () => _update(),
                   ),
           ),
         ],
