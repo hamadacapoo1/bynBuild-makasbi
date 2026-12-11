@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -18,7 +19,7 @@ const repo = String.fromEnvironment('REPO');
 
 // [الاسم، الرابط، صفحة الرصيد، العملة، صفحة السحب، الحد الأدنى للسحب بعملة الموقع]
 const defaultSites = [
-  ['PR Social', 'https://pr.social/?ref=8645fc71', 'https://pr.social/dashboard', 'USD', 'https://pr.social/withdraw', '0.10'],
+  ['PR Social', 'https://pr.social/?ref=8645fc71', 'https://pr.social/dashboard', 'USD', 'https://pr.social/wallet?do=withdraw', '0.10'],
   ['تفاعل', 'https://tfa3al.com/?ref=1D8F462E', 'https://tfa3al.com/earn', 'USD', 'https://tfa3al.com/withdraw', '1'],
   ['VieFaucet', 'https://viefaucet.com?r=668bf78133803bd06aeaa479', 'https://viefaucet.com/app/dashboard', 'USD', 'https://viefaucet.com/app/withdraw', '0.01'],
   ['Aviso', 'https://aviso.bz/tasks-youtube', 'https://aviso.bz/tasks-youtube', 'RUB', 'https://aviso.bz/payment', '15'],
@@ -66,6 +67,7 @@ class Site {
   String? page; // صفحة الرصيد اللي البرنامج يدوّر فيها
   String? withdraw; // صفحة السحب
   double? minW; // الحد الأدنى للسحب بعملة الموقع
+  bool? logged; // متسجّل دخول؟ (null = لسه ماتعرفش)
   String currency; // USD أو RUB
   Site(this.name, this.url, this.amount,
       {this.selector, this.balanceUrl, this.page, this.withdraw, this.minW, this.currency = 'USD'});
@@ -74,10 +76,10 @@ class Site {
   bool get off => selector == ''; // المستخدم وقّف القراءة التلقائية
 
   Map<String, dynamic> toJson() =>
-      {'n': name, 'u': url, 'a': amount, 's': selector, 'b': balanceUrl, 'p': page, 'w': withdraw, 'm': minW, 'c': currency};
+      {'n': name, 'u': url, 'a': amount, 's': selector, 'b': balanceUrl, 'p': page, 'w': withdraw, 'm': minW, 'l': logged, 'c': currency};
   factory Site.fromJson(Map<String, dynamic> j) => Site(
       j['n'] ?? '', j['u'] ?? '', (j['a'] ?? 0).toDouble(),
-      selector: j['s'], balanceUrl: j['b'], page: j['p'], withdraw: j['w'], minW: (j['m'] as num?)?.toDouble(), currency: j['c'] ?? 'USD');
+      selector: j['s'], balanceUrl: j['b'], page: j['p'], withdraw: j['w'], minW: (j['m'] as num?)?.toDouble(), logged: j['l'] as bool?, currency: j['c'] ?? 'USD');
 
   String get host => Uri.tryParse(url)?.host ?? url;
   String get iconUrl => 'https://www.google.com/s2/favicons?sz=128&domain=$host';
@@ -162,6 +164,19 @@ class _HomePageState extends State<HomePage> {
       }
       await prefs!.setBool('defaults_v5', true);
     }
+    if (!(prefs!.getBool('defaults_v6') ?? false)) {
+      // الرصيد بقى يتقري من صفحة السحب: ندوّر عليه من جديد هناك
+      for (final s in sites) {
+        if (baseHost(s.url) == 'pr.social' && (s.withdraw == null || s.withdraw == 'https://pr.social/withdraw')) {
+          s.withdraw = 'https://pr.social/wallet?do=withdraw';
+        }
+        if (!s.off) {
+          s.selector = null;
+          s.balanceUrl = null;
+        }
+      }
+      await prefs!.setBool('defaults_v6', true);
+    }
     await _save();
     for (final s in sites) {
       ctrls[s] = TextEditingController(text: s.amount == 0 ? '' : fmt(s.amount));
@@ -191,12 +206,15 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _refreshBalances() async {
-    final list = sites.where((s) => !s.off).toList();
+    final list = sites.where((s) => !s.off && s.withdraw != null).toList();
     if (list.isEmpty || refreshing) return;
     setState(() => refreshing = true);
     for (final s in list) {
-      final r = await readBalanceHeadless(
-          s.auto ? (s.balanceUrl ?? s.page ?? s.url) : (s.page ?? s.url), s.auto ? s.selector : null);
+      final r = await readBalanceHeadless(s.withdraw!, s.auto ? s.selector : null,
+          onLogin: (v) {
+        s.logged = v;
+        if (mounted) setState(() {});
+      });
       final usd = r == null ? null : toUsd(s, r.$1);
       if (r != null && usd != null && mounted && !s.off) {
         setState(() {
@@ -354,7 +372,7 @@ class _HomePageState extends State<HomePage> {
           sites.add(s);
           ctrls[s] = TextEditingController();
         } else {
-          final changed = site.currency != cur || site.page != pg;
+          final changed = site.currency != cur || site.page != pg || site.withdraw != w;
           site
             ..name = n
             ..url = u
@@ -443,6 +461,14 @@ class _HomePageState extends State<HomePage> {
       final asset = (j['assets'] as List)
           .firstWhere((a) => (a['name'] as String).endsWith('.apk'), orElse: () => null);
       if (asset == null) throw 'لا يوجد ملف APK في الإصدار';
+      // على الواي فاي والنت سريع: ينزل لوحده ويفتح التثبيت على طول
+      if (silent && await _onWifi() && await Permission.requestInstallPackages.isGranted) {
+        final f = await _bgDownload(asset['browser_download_url'], latest);
+        if (f != null) {
+          await OpenFilex.open(f.path, type: 'application/vnd.android.package-archive');
+          return;
+        }
+      }
       if (!mounted) return;
       final go = await showDialog<bool>(
         context: context,
@@ -478,6 +504,61 @@ class _HomePageState extends State<HomePage> {
       if (mounted) _msg(e.toString());
     } finally {
       if (mounted) setState(() => updating = false);
+    }
+  }
+
+  Future<bool> _onWifi() async {
+    try {
+      final r = await Connectivity().checkConnectivity();
+      return r.contains(ConnectivityResult.wifi) || r.contains(ConnectivityResult.ethernet);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// تنزيل في الخلفية من غير ما يسأل. لو النت طلع بطيء بيوقف ويرجّع null
+  Future<File?> _bgDownload(String url, String ver) async {
+    const minSpeed = 400 * 1024; // 400 كيلوبايت/ثانية (حوالي 3 ميجابت)
+    final client = http.Client();
+    File? file;
+    try {
+      final resp = await client.send(http.Request('GET', Uri.parse(url))).timeout(const Duration(seconds: 15));
+      if (resp.statusCode != 200) return null;
+      file = File('${(await getTemporaryDirectory()).path}/makasbi-$ver.apk');
+      final sink = file.openWrite();
+      final sw = Stopwatch()..start();
+      var got = 0;
+      var checked = false;
+      var slow = false;
+      try {
+        await for (final chunk in resp.stream.timeout(const Duration(seconds: 20))) {
+          sink.add(chunk);
+          got += chunk.length;
+          // بعد 3 ثواني نقيس سرعة النت
+          if (!checked && sw.elapsedMilliseconds >= 3000) {
+            checked = true;
+            if (got * 1000 / sw.elapsedMilliseconds < minSpeed) {
+              slow = true;
+              break;
+            }
+          }
+        }
+      } finally {
+        await sink.close();
+      }
+      final len = resp.contentLength ?? 0;
+      if (slow || (len > 0 && got < len)) {
+        await file.delete();
+        return null;
+      }
+      return file;
+    } catch (_) {
+      try {
+        await file?.delete();
+      } catch (_) {}
+      return null;
+    } finally {
+      client.close();
     }
   }
 
@@ -617,7 +698,7 @@ class _HomePageState extends State<HomePage> {
                 crossAxisCount: cols,
                 crossAxisSpacing: 10,
                 mainAxisSpacing: 10,
-                childAspectRatio: 0.72,
+                childAspectRatio: 0.64,
               ),
               itemCount: sites.length + 1,
               itemBuilder: (_, i) => i == sites.length ? _addCard() : _siteCard(sites[i]),
@@ -707,6 +788,20 @@ class _HomePageState extends State<HomePage> {
                         child: Icon(Icons.autorenew, size: 14, color: Color(0xFF16A34A)),
                       ),
                   ]),
+                  if (s.logged == false)
+                    Container(
+                      margin: const EdgeInsets.only(top: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF3C7),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFF59E0B)),
+                      ),
+                      child: const Text('خش اعمل حساب وسجّل دخول',
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFFB45309))),
+                    ),
                 ]),
               ),
             ),

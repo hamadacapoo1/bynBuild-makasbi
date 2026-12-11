@@ -85,10 +85,36 @@ String readJs(String sel) =>
 
 String baseHost(String url) => (Uri.tryParse(url)?.host ?? '').replaceFirst('www.', '');
 
+/// هل الرابط ده هو نفس صفحة السحب المحددة (نفس الموقع والمسار والـ ?do=...)
+bool samePage(String actual, String target) {
+  final a = Uri.tryParse(actual), b = Uri.tryParse(target);
+  if (a == null || b == null || baseHost(actual) != baseHost(target)) return false;
+  String p(Uri u) => u.path.replaceAll(RegExp(r'/+$'), '');
+  if (p(a) != p(b)) return false;
+  return b.queryParameters.entries.every((e) => a.queryParameters[e.key] == e.value);
+}
+
+// متسجّل دخول = في لينك خروج، أو مفيش خانة باسورد ظاهرة (يعني مش صفحة تسجيل دخول)
+const loggedJs = r'''(function(){var L=/logout|log-out|signout|sign-out|exit|выход|خروج/i,a=document.querySelectorAll('a,button,form');for(var i=0;i<a.length;i++){var e=a[i];if(L.test((e.getAttribute('href')||'')+' '+(e.getAttribute('action')||'')+' '+(e.innerText||'').slice(0,30)))return true;}var p=document.querySelectorAll('input[type=password]');for(var j=0;j<p.length;j++){if(p[j].offsetParent!==null)return false;}return true;})()''';
+
+/// يتأكد إن الصفحة دي هي صفحة السحب ومتسجّل دخول فيها
+Future<bool> readyToRead(InAppWebViewController c, String target) async {
+  try {
+    final u = (await c.getUrl())?.toString() ?? '';
+    if (!samePage(u, target)) return false; // اتحوّل لصفحة تسجيل الدخول
+    return (await c.evaluateJavascript(source: loggedJs)) == true;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// يفتح الصفحة في الخلفية (بنفس تسجيل الدخول المحفوظ) ويقرأ الرصيد.
 /// لو sel = null بيدوّر على الرصيد لوحده.
-Future<(double, String, String)?> readBalanceHeadless(String url, String? sel) async {
+/// onLogin بيقول هل الموقع متسجّل دخول فيه ولا لأ (لو الصفحة فتحت أصلًا)
+Future<(double, String, String)?> readBalanceHeadless(String url, String? sel,
+    {void Function(bool)? onLogin}) async {
   final done = Completer<(double, String, String)?>();
+  var seen = false, logged = false;
   final h = HeadlessInAppWebView(
     initialUrlRequest: URLRequest(url: WebUri(url)),
     initialSettings: webSettings(multi: false),
@@ -96,6 +122,9 @@ Future<(double, String, String)?> readBalanceHeadless(String url, String? sel) a
       for (var i = 0; i < 6 && !done.isCompleted; i++) {
         await Future.delayed(const Duration(seconds: 2));
         try {
+          seen = true;
+          if (!await readyToRead(c, url)) continue;
+          logged = true;
           final (double, String, String)? r;
           if (sel != null) {
             final v = parseAmount((await c.evaluateJavascript(source: readJs(sel)))?.toString());
@@ -106,6 +135,8 @@ Future<(double, String, String)?> readBalanceHeadless(String url, String? sel) a
           if (r != null && !done.isCompleted) done.complete(r);
         } catch (_) {}
       }
+      // آخر محاولة: لو مش متسجّل دخول مانستناش للآخر
+      if (!logged && !done.isCompleted) done.complete(null);
     },
   );
   try {
@@ -114,6 +145,7 @@ Future<(double, String, String)?> readBalanceHeadless(String url, String? sel) a
   } catch (_) {
     return null;
   } finally {
+    if (seen) onLogin?.call(logged);
     await h.dispose();
   }
 }
@@ -255,11 +287,22 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
       });
 
   Future<void> _autoRead(BTab tab) async {
-    if (site.off || picking || baseHost(tab.url) != baseHost(site.url)) return;
+    // الرصيد يتقري بس من صفحة السحب وبعد تسجيل الدخول
+    final wd = site.withdraw;
+    if (site.off || picking || wd == null || !samePage(tab.url, wd)) return;
+    Future<bool> ready() async {
+      final ok = tab.c != null && await readyToRead(tab.c!, wd);
+      if (ok && site.logged != true) {
+        site.logged = true; // سجّل دخول: نشيل التنبيه
+        widget.onUpdate();
+      }
+      return ok;
+    }
     if (!site.auto) {
       for (final d in [2000, 5000]) {
         await Future.delayed(Duration(milliseconds: d));
         if (site.auto || site.off || tab.c == null) return;
+        if (!await ready()) continue;
         final r = await detectBalance(tab.c!);
         final usd = r == null ? null : toUsd(site, r.$1);
         if (r != null && usd != null) {
@@ -278,6 +321,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
     for (final d in [1500, 4000]) {
       await Future.delayed(Duration(milliseconds: d));
       try {
+        if (!await ready()) continue;
         final raw = parseAmount((await tab.c?.evaluateJavascript(source: readJs(sel)))?.toString());
         final v = raw == null ? null : toUsd(site, raw);
         if (v != null) {
@@ -292,6 +336,16 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
   }
 
   Future<void> _startPick() async {
+    final wd = site.withdraw;
+    if (wd == null || !samePage(t.url, wd)) {
+      _msg('الرصيد بيتحدد من صفحة السحب بس. افتح صفحة السحب الأول'
+          '${wd == null ? ' واحفظها من القايمة' : ''}');
+      return;
+    }
+    if (t.c == null || !await readyToRead(t.c!, wd)) {
+      _msg('سجّل دخول الأول');
+      return;
+    }
     _ss(() => picking = true);
     await t.c?.evaluateJavascript(source: pickJs);
   }
@@ -529,6 +583,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
         _msg('تم إيقاف القراءة التلقائية');
       case 'wd':
         site.withdraw = t.url;
+        if (!site.off) site.selector = null; // يدوّر على الرصيد في الصفحة الجديدة
         widget.onUpdate();
         _msg('تم حفظ الصفحة دي كصفحة السحب');
       case 'autoon':
