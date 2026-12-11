@@ -17,7 +17,7 @@ const subPlans = [(1, 500), (3, 1500), (6, 3000), (12, 6000)];
 String planName(int m) => switch (m) { 1 => 'شهر', 2 => 'شهرين', 12 => 'سنة', _ => '$m شهور' }; // رقم واتساب صاحب البرنامج بالكود الدولي، مثلًا: '201xxxxxxxxx'
 
 const _secret = '8bbbbd7e77d0258b5b3fbbaa704f861500f776eda35ccab4';
-const _ownerHash = 'd42f867de2f66e253b9feb856d01a5978e77637ebb8bbf5e883ee05c3db29d58';
+const _ownerHash = 'b200f457903b5f276d4ffca6597b42f5d7417f0f927a5f36990c14a949a85d78';
 
 int _today() => DateTime.now().toUtc().millisecondsSinceEpoch ~/ 86400000;
 
@@ -377,6 +377,7 @@ class GlowButton extends StatelessWidget {
   final List<Color> colors;
   final Color fg;
   final bool dense;
+  final bool enabled;
   const GlowButton({
     super.key,
     required this.label,
@@ -385,20 +386,28 @@ class GlowButton extends StatelessWidget {
     this.colors = const [Color(0xFF16A34A), Color(0xFF10B981)],
     this.fg = Colors.white,
     this.dense = false,
+    this.enabled = true,
   });
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
+  Widget build(BuildContext context) => Opacity(
+        opacity: enabled ? 1 : 0.45,
+        child: DecoratedBox(
         decoration: BoxDecoration(
-          gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+          gradient: LinearGradient(
+              colors: enabled ? colors : const [Color(0xFF9CA3AF), Color(0xFFD1D5DB)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight),
           borderRadius: BorderRadius.circular(30),
-          boxShadow: [BoxShadow(color: colors.first.withOpacity(0.35), blurRadius: 10, offset: const Offset(0, 4))],
+          boxShadow: enabled
+              ? [BoxShadow(color: colors.first.withOpacity(0.35), blurRadius: 10, offset: const Offset(0, 4))]
+              : null,
         ),
         child: Material(
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(30),
-            onTap: onTap,
+            onTap: enabled ? onTap : null,
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: dense ? 12 : 16, vertical: dense ? 8 : 10),
               child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -409,5 +418,6 @@ class GlowButton extends StatelessWidget {
             ),
           ),
         ),
+      ),
       );
 }

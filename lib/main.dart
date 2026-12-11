@@ -16,12 +16,12 @@ import 'subscription.dart';
 
 const repo = String.fromEnvironment('REPO');
 
-// [الاسم، الرابط، صفحة الرصيد، العملة، صفحة السحب]
+// [الاسم، الرابط، صفحة الرصيد، العملة، صفحة السحب، الحد الأدنى للسحب بعملة الموقع]
 const defaultSites = [
-  ['PR Social', 'https://pr.social/?ref=8645fc71', 'https://pr.social/dashboard', 'USD', 'https://pr.social/withdraw'],
-  ['تفاعل', 'https://tfa3al.com/?ref=1D8F462E', 'https://tfa3al.com/earn', 'USD', 'https://tfa3al.com/withdraw'],
-  ['VieFaucet', 'https://viefaucet.com?r=668bf78133803bd06aeaa479', 'https://viefaucet.com/app/dashboard', 'USD', 'https://viefaucet.com/app/withdraw'],
-  ['Aviso', 'https://aviso.bz/tasks-youtube', 'https://aviso.bz/tasks-youtube', 'RUB', 'https://aviso.bz/payment'],
+  ['PR Social', 'https://pr.social/?ref=8645fc71', 'https://pr.social/dashboard', 'USD', 'https://pr.social/withdraw', '0.10'],
+  ['تفاعل', 'https://tfa3al.com/?ref=1D8F462E', 'https://tfa3al.com/earn', 'USD', 'https://tfa3al.com/withdraw', '1'],
+  ['VieFaucet', 'https://viefaucet.com?r=668bf78133803bd06aeaa479', 'https://viefaucet.com/app/dashboard', 'USD', 'https://viefaucet.com/app/withdraw', '0.01'],
+  ['Aviso', 'https://aviso.bz/tasks-youtube', 'https://aviso.bz/tasks-youtube', 'RUB', 'https://aviso.bz/payment', '15'],
 ];
 
 double? rubPerUsd; // سعر الدولار بالروبل
@@ -65,18 +65,19 @@ class Site {
   String? balanceUrl; // الصفحة اللي اتلقط منها الرصيد
   String? page; // صفحة الرصيد اللي البرنامج يدوّر فيها
   String? withdraw; // صفحة السحب
+  double? minW; // الحد الأدنى للسحب بعملة الموقع
   String currency; // USD أو RUB
   Site(this.name, this.url, this.amount,
-      {this.selector, this.balanceUrl, this.page, this.withdraw, this.currency = 'USD'});
+      {this.selector, this.balanceUrl, this.page, this.withdraw, this.minW, this.currency = 'USD'});
 
   bool get auto => selector != null && selector!.isNotEmpty; // بيتقري تلقائي
   bool get off => selector == ''; // المستخدم وقّف القراءة التلقائية
 
   Map<String, dynamic> toJson() =>
-      {'n': name, 'u': url, 'a': amount, 's': selector, 'b': balanceUrl, 'p': page, 'w': withdraw, 'c': currency};
+      {'n': name, 'u': url, 'a': amount, 's': selector, 'b': balanceUrl, 'p': page, 'w': withdraw, 'm': minW, 'c': currency};
   factory Site.fromJson(Map<String, dynamic> j) => Site(
       j['n'] ?? '', j['u'] ?? '', (j['a'] ?? 0).toDouble(),
-      selector: j['s'], balanceUrl: j['b'], page: j['p'], withdraw: j['w'], currency: j['c'] ?? 'USD');
+      selector: j['s'], balanceUrl: j['b'], page: j['p'], withdraw: j['w'], minW: (j['m'] as num?)?.toDouble(), currency: j['c'] ?? 'USD');
 
   String get host => Uri.tryParse(url)?.host ?? url;
   String get iconUrl => 'https://www.google.com/s2/favicons?sz=128&domain=$host';
@@ -152,6 +153,14 @@ class _HomePageState extends State<HomePage> {
         s.withdraw = 'https://aviso.bz/payment';
       }
       await prefs!.setBool('defaults_v4', true);
+    }
+    if (!(prefs!.getBool('defaults_v5') ?? false)) {
+      for (final d in defaultSites) {
+        for (final s in sites.where((s) => baseHost(s.url) == baseHost(d[1]))) {
+          s.minW ??= double.tryParse(d[5]);
+        }
+      }
+      await prefs!.setBool('defaults_v5', true);
     }
     await _save();
     for (final s in sites) {
@@ -241,6 +250,7 @@ class _HomePageState extends State<HomePage> {
     final url = TextEditingController(text: site?.url ?? '');
     final page = TextEditingController(text: site?.page ?? '');
     final wd = TextEditingController(text: site?.withdraw ?? '');
+    final mn = TextEditingController(text: site?.minW == null ? '' : fmt(site!.minW!));
     var cur = site?.currency ?? 'USD';
     final res = await showDialog<String>(
       context: context,
@@ -268,6 +278,13 @@ class _HomePageState extends State<HomePage> {
             textDirection: TextDirection.ltr,
             keyboardType: TextInputType.url,
             decoration: const InputDecoration(labelText: 'صفحة السحب (اختياري)'),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: mn,
+            textDirection: TextDirection.ltr,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'الحد الأدنى للسحب بعملة الموقع (اختياري)'),
           ),
           const SizedBox(height: 8),
           Row(children: [
@@ -330,9 +347,10 @@ class _HomePageState extends State<HomePage> {
       final n = name.text.trim().isEmpty ? Uri.parse(u).host : name.text.trim();
       final pg = page.text.trim().isEmpty ? null : normalizeUrl(page.text);
       final w = wd.text.trim().isEmpty ? null : normalizeUrl(wd.text);
+      final minW = double.tryParse(mn.text.trim().replaceAll(',', '.'));
       setState(() {
         if (site == null) {
-          final s = Site(n, u, 0, page: pg, withdraw: w, currency: cur);
+          final s = Site(n, u, 0, page: pg, withdraw: w, minW: minW, currency: cur);
           sites.add(s);
           ctrls[s] = TextEditingController();
         } else {
@@ -342,6 +360,7 @@ class _HomePageState extends State<HomePage> {
             ..url = u
             ..page = pg
             ..withdraw = w
+            ..minW = minW
             ..currency = cur;
           if (changed && site.auto) site.selector = null; // يدوّر تاني بالإعدادات الجديدة
         }
@@ -716,6 +735,21 @@ class _HomePageState extends State<HomePage> {
 }
 
 // ================= صفحة السحب =================
+/// الحد الأدنى للسحب بالدولار (null لو سعر الروبل مش متاح)
+double? minUsd(Site s) => s.minW == null ? null : toUsd(s, s.minW!);
+
+/// زرار السحب يشتغل بس لو الرصيد وصل للحد الأدنى
+bool canWithdraw(Site s) {
+  if (s.minW == null) return true;
+  final m = minUsd(s);
+  return m != null && s.amount + 1e-9 >= m;
+}
+
+String minText(Site s) {
+  if (s.currency != 'RUB') return '\$${fmt(s.minW!)}';
+  final m = minUsd(s);
+  return '${fmt(s.minW!)} ₽' + (m == null ? '' : ' ≈ \$${m.toStringAsFixed(2)}');
+}
 class WithdrawPage extends StatefulWidget {
   final List<Site> sites;
   final Future<void> Function(Site, [String?]) open;
@@ -754,7 +788,7 @@ class _WithdrawPageState extends State<WithdrawPage> {
                 crossAxisCount: cols,
                 crossAxisSpacing: 10,
                 mainAxisSpacing: 10,
-                childAspectRatio: 0.72,
+                childAspectRatio: 0.62,
               ),
               itemCount: widget.sites.length,
               itemBuilder: (_, i) {
@@ -804,8 +838,21 @@ class _WithdrawPageState extends State<WithdrawPage> {
                         icon: Icons.north_east_rounded,
                         onTap: () => _go(s),
                         dense: true,
+                        enabled: canWithdraw(s),
                       ),
                     ),
+                    if (s.minW != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('الحد الأدنى: ${minText(s)}',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: canWithdraw(s) ? const Color(0xFF15803D) : Colors.grey)),
+                        ),
+                      ),
                   ]),
                 );
               },
