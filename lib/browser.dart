@@ -236,6 +236,8 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
   bool picking = false;
   final addr = TextEditingController();
   final addrFocus = FocusNode();
+  Timer? _liveTimer;
+  bool _liveBusy = false;
 
   BTab get t => tabs[cur];
   Site get site => widget.site;
@@ -252,6 +254,33 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
     }
     addr.text = t.url;
     WidgetsBinding.instance.addObserver(this);
+    _liveTimer = Timer.periodic(const Duration(seconds: 1), (_) => _liveRead());
+  }
+
+  /// كل ثانية: لو التبويب الحالي على صفحة الرصيد، يقرا الرقم الظاهر ويحدّثه من غير ما يعيد تحميل الصفحة
+  Future<void> _liveRead() async {
+    if (_liveBusy || !mounted || picking || site.off || tabs.isEmpty) return;
+    final wd = balanceSource(site);
+    final c = t.c;
+    if (wd == null || c == null || !samePage(t.url, wd)) return;
+    _liveBusy = true;
+    try {
+      if (!await readyToRead(c, wd)) return;
+      double? raw;
+      if (balanceLabel(wd) != null) {
+        raw = (await detectByLabel(c, wd))?.$1;
+      } else if (site.auto) {
+        raw = parseAmount((await c.evaluateJavascript(source: readJs(site.selector!)))?.toString());
+      }
+      final v = raw == null ? null : toUsd(site, raw);
+      if (v != null && v != site.amount) {
+        site.amount = v;
+        widget.onUpdate();
+      }
+    } catch (_) {
+    } finally {
+      _liveBusy = false;
+    }
   }
 
   @override
@@ -277,6 +306,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
     SharedPreferences.getInstance().then((p) => p.remove(sessionKey));
     addr.dispose();
     addrFocus.dispose();
+    _liveTimer?.cancel();
     _titleTick.dispose();
     super.dispose();
   }
@@ -383,7 +413,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
             ..selector = r.$2
             ..balanceUrl = r.$3;
           widget.onUpdate();
-          _msg('تم التقاط الرصيد تلقائيًا: \$${fmt(usd)}');
+          _msg('تم التقاط الرصيد تلقائيًا: \$${fmtBal(usd)}');
           return;
         }
       }
@@ -444,8 +474,8 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
       builder: (c) => AlertDialog(
         title: const Text('قراءة الرصيد'),
         content: Text(site.currency == 'RUB'
-            ? 'الرصيد اللي اتقرا: ${fmt(raw)} ₽ = \$${fmt(v)}\nأحفظه وأقراه تلقائيًا بعد كده؟'
-            : 'الرصيد اللي اتقرا: \$${fmt(v)}\nأحفظه وأقراه تلقائيًا بعد كده؟'),
+            ? 'الرصيد اللي اتقرا: ${fmtBal(raw)} ₽ = \$${fmtBal(v)}\nأحفظه وأقراه تلقائيًا بعد كده؟'
+            : 'الرصيد اللي اتقرا: \$${fmtBal(v)}\nأحفظه وأقراه تلقائيًا بعد كده؟'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('لا')),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),
@@ -462,6 +492,38 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
   }
 
   /// تيك توك وإنستجرام يفتحوا في برامجهم (true = اتفتح في البرنامج)
+  // ===== نوافذ الجافاسكريبت المنبثقة: alert / confirm / prompt =====
+  Future<bool?> _jsDialog(String msg, {bool cancelable = false}) {
+    if (!mounted) return Future.value(null);
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: cancelable,
+      builder: (c) => AlertDialog(
+        content: SingleChildScrollView(child: Text(msg)),
+        actions: [
+          if (cancelable) TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('موافق')),
+        ],
+      ),
+    );
+  }
+
+  Future<String?> _jsPrompt(String msg, String def) {
+    if (!mounted) return Future.value(null);
+    final ctl = TextEditingController(text: def);
+    return showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(msg),
+        content: TextField(controller: ctl, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.pop(c, ctl.text), child: const Text('موافق')),
+        ],
+      ),
+    );
+  }
+
   Future<bool> _openInApp(Uri? u) async {
     if (u == null || !u.scheme.startsWith('http')) return false;
     final h = u.host.toLowerCase();
@@ -712,6 +774,25 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
           return true;
         },
         onCloseWindow: (c) => _closeTab(tabs.indexOf(tab)),
+        onJsAlert: (c, r) async {
+          await _jsDialog(r.message ?? '');
+          return JsAlertResponse(handledByClient: true, action: JsAlertResponseAction.CONFIRM);
+        },
+        onJsConfirm: (c, r) async {
+          final ok = await _jsDialog(r.message ?? '', cancelable: true) ?? false;
+          return JsConfirmResponse(
+              handledByClient: true,
+              action: ok ? JsConfirmResponseAction.CONFIRM : JsConfirmResponseAction.CANCEL);
+        },
+        onJsPrompt: (c, r) async {
+          final v = await _jsPrompt(r.message ?? '', r.defaultValue ?? '');
+          return JsPromptResponse(
+              handledByClient: true,
+              value: v,
+              action: v == null ? JsPromptResponseAction.CANCEL : JsPromptResponseAction.CONFIRM);
+        },
+        onJsBeforeUnload: (c, r) async => JsBeforeUnloadResponse(
+            handledByClient: true, action: JsBeforeUnloadResponseAction.CONFIRM),
         onLongPressHitTestResult: _longPress,
         onRenderProcessGone: (c, d) => _ss(tab.reset),
         onDownloadStartRequest: (c, r) =>

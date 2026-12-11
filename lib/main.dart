@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -88,6 +89,20 @@ class Site {
 // عرض الرقم كامل من غير تقريب (لحد 8 أرقام عشرية) ومن غير أصفار زيادة
 String fmt(double v) => v.toStringAsFixed(8).replaceFirst(RegExp(r'\.?0+$'), '');
 
+/// الرصيد: أقصى 5 أرقام بعد العلامة العشرية، بالقطع من غير تقريب (والأصفار الزيادة بتتشال)
+String fmtBal(double v) {
+  var t = v.toString();
+  if (t.contains('e') || t.contains('E')) {
+    t = v.toStringAsFixed(20);
+  }
+  final d = t.indexOf('.');
+  if (d >= 0) {
+    if (t.length > d + 6) t = t.substring(0, d + 6); // يقطع عند 5 أرقام
+    t = t.replaceFirst(RegExp(r'\.?0+$'), '');
+  }
+  return t;
+}
+
 String normalizeUrl(String u) {
   u = u.trim();
   if (!u.startsWith('http://') && !u.startsWith('https://')) u = 'https://$u';
@@ -107,6 +122,8 @@ class _HomePageState extends State<HomePage> {
   String version = '';
   bool updating = false;
   bool refreshing = false;
+  bool _busy = false; // قراءة شغالة دلوقتي (يدوي أو تلقائي)
+  Timer? _autoTimer;
   String? newVer; // رقم الإصدار الجديد لو موجود
 
   double get total => sites.fold(0, (s, e) => s + e.amount);
@@ -115,6 +132,19 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _load();
+    // تحديث تلقائي مستمر: كل ثانية يشوف لو القراءة اللي قبلها خلصت ويبدأ اللي بعدها
+    _autoTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || _busy || updating || prefs == null) return;
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return; // المتصفح مفتوح: هو بيحدّث بنفسه
+      _refreshBalances(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -215,7 +245,7 @@ class _HomePageState extends State<HomePage> {
     }
     await _save();
     for (final s in sites) {
-      ctrls[s] = TextEditingController(text: s.amount == 0 ? '' : fmt(s.amount));
+      ctrls[s] = TextEditingController(text: s.amount == 0 ? '' : fmtBal(s.amount));
     }
     final info = await PackageInfo.fromPlatform();
     version = info.version;
@@ -241,10 +271,11 @@ class _HomePageState extends State<HomePage> {
     } catch (_) {}
   }
 
-  Future<void> _refreshBalances() async {
+  Future<void> _refreshBalances({bool silent = false}) async {
     final list = sites.where((s) => !s.off && balanceSource(s) != null).toList();
-    if (list.isEmpty || refreshing) return;
-    setState(() => refreshing = true);
+    if (list.isEmpty || _busy) return;
+    _busy = true;
+    if (!silent) setState(() => refreshing = true);
     for (final s in list) {
       final r = await readBalanceHeadless(balanceSource(s)!, s.auto ? s.selector : null,
           onLogin: (v) {
@@ -261,17 +292,18 @@ class _HomePageState extends State<HomePage> {
             s.selector = r.$2;
             s.balanceUrl = r.$3;
           }
-          ctrls[s]?.text = fmt(usd);
+          ctrls[s]?.text = fmtBal(usd);
         });
       }
     }
     await _save();
-    if (mounted) setState(() => refreshing = false);
+    _busy = false;
+    if (mounted && refreshing) setState(() => refreshing = false);
   }
 
   void _siteChanged(Site s) {
     if (!mounted) return;
-    setState(() => ctrls[s]?.text = s.amount == 0 ? '' : fmt(s.amount));
+    setState(() => ctrls[s]?.text = s.amount == 0 ? '' : fmtBal(s.amount));
     _save();
   }
 
@@ -706,7 +738,7 @@ class _HomePageState extends State<HomePage> {
               Flexible(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: Text('\$${fmt(total)}',
+                  child: Text('\$${fmtBal(total)}',
                       textDirection: TextDirection.ltr,
                       style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
                 ),
@@ -956,7 +988,7 @@ class _WithdrawPageState extends State<WithdrawPage> {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                         const SizedBox(height: 2),
-                        Text('\$${fmt(s.amount)}',
+                        Text('\$${fmtBal(s.amount)}',
                             textDirection: TextDirection.ltr,
                             style: const TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.bold)),
                       ]),
