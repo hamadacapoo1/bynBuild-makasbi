@@ -70,7 +70,7 @@ class Site {
   bool? logged; // متسجّل دخول؟ (null = لسه ماتعرفش)
   String currency; // USD أو RUB
   Site(this.name, this.url, this.amount,
-      {this.selector, this.balanceUrl, this.page, this.withdraw, this.minW, this.currency = 'USD'});
+      {this.selector, this.balanceUrl, this.page, this.withdraw, this.minW, this.logged, this.currency = 'USD'});
 
   bool get auto => selector != null && selector!.isNotEmpty; // بيتقري تلقائي
   bool get off => selector == ''; // المستخدم وقّف القراءة التلقائية
