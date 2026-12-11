@@ -10,10 +10,27 @@ import 'package:url_launcher/url_launcher.dart';
 import 'main.dart';
 
 const chromeUA =
-    'Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+/// بصمة المتصفح المستخدمة. بتتاخد من محرك الصفحات الحقيقي اللي على الموبايل
+/// (بنفس رقم إصدار Chrome الفعلي) علشان مواقع الكابتشا ماتلاقيش تعارض وترفض.
+String userAgent = chromeUA;
+
+Future<void> initUserAgent() async {
+  try {
+    final d = await InAppWebViewController.getDefaultUserAgent();
+    final m = RegExp(r'Chrome/(\d+)').firstMatch(d);
+    if (m != null) {
+      userAgent = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/${m.group(1)}.0.0.0 Mobile Safari/537.36';
+    }
+  } catch (_) {}
+}
 
 InAppWebViewSettings webSettings({bool multi = true}) => InAppWebViewSettings(
-      userAgent: chromeUA,
+      userAgent: userAgent,
+      // مايبعتش اسم البرنامج للمواقع (X-Requested-With) اللي بيخلّي الكابتشا ترفض
+      requestedWithHeaderOriginAllowList: <String>{},
       javaScriptEnabled: true,
       javaScriptCanOpenWindowsAutomatically: true,
       supportMultipleWindows: multi,
@@ -393,17 +410,6 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
   void _setUrl(BTab tab, String u) {
     tab.url = u;
     if (tab == t && !addrFocus.hasFocus) addr.text = u;
-  }
-
-  void _go(String v) {
-    v = v.trim();
-    if (v.isEmpty) return;
-    final isUrl = v.contains('.') && !v.contains(' ');
-    final url = isUrl ? normalizeUrl(v) : 'https://www.google.com/search?q=${Uri.encodeQueryComponent(v)}';
-    addrFocus.unfocus();
-    _openInApp(Uri.tryParse(url)).then((inApp) {
-      if (!inApp) t.c?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
-    });
   }
 
   void _newTab(String url, {int? windowId}) => _ss(() {
@@ -884,23 +890,19 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
         appBar: AppBar(
           titleSpacing: 0,
           leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
-          title: TextField(
-            controller: addr,
-            focusNode: addrFocus,
-            textDirection: TextDirection.ltr,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.go,
-            onSubmitted: _go,
-            onTap: () => addr.selection = TextSelection(baseOffset: 0, extentOffset: addr.text.length),
-            style: const TextStyle(fontSize: 14),
-            decoration: InputDecoration(
-              isDense: true,
-              filled: true,
-              fillColor: Colors.black.withOpacity(0.05),
-              prefixIcon: Icon(t.url.startsWith('https') ? Icons.lock : Icons.public, size: 18),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+          // اسم الصفحة بس، من غير خانة كتابة العنوان
+          title: Row(children: [
+            Icon(t.url.startsWith('https') ? Icons.lock : Icons.public, size: 16),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                t.title.isNotEmpty ? t.title : (Uri.tryParse(t.url)?.host ?? ''),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
             ),
-          ),
+          ]),
           actions: [
             InkWell(
               onTap: _showTabs,
@@ -921,9 +923,11 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
                 const PopupMenuItem(value: 'new', child: Text('تبويب جديد')),
                 const PopupMenuItem(value: 'copy', child: Text('نسخ الرابط')),
                 const PopupMenuItem(value: 'ext', child: Text('فتح في متصفح خارجي')),
-                const PopupMenuItem(value: 'pick', child: Text('تحديد الرصيد من الصفحة')),
-                const PopupMenuItem(value: 'wd', child: Text('حفظ الصفحة دي كصفحة السحب')),
-                if (site.auto)
+                if (!site.isDefault) ...[
+                  const PopupMenuItem(value: 'pick', child: Text('تحديد الرصيد من الصفحة')),
+                  const PopupMenuItem(value: 'wd', child: Text('حفظ الصفحة دي كصفحة السحب')),
+                ],
+                if (site.auto && !site.isDefault)
                   const PopupMenuItem(value: 'noauto', child: Text('إيقاف قراءة الرصيد التلقائية')),
                 if (site.off)
                   const PopupMenuItem(value: 'autoon', child: Text('تشغيل قراءة الرصيد التلقائية')),

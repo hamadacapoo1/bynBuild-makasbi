@@ -33,7 +33,11 @@ double? egpPerUsd; // سعر الدولار بالجنيه المصري
 double? toUsd(Site s, double v) =>
     s.currency == 'RUB' ? (rubPerUsd == null ? null : v / rubPerUsd!) : v;
 
-void main() => runApp(const MakasbiApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await initUserAgent(); // بصمة متصفح حقيقية علشان الكابتشا تشتغل
+  runApp(const MakasbiApp());
+}
 
 class MakasbiApp extends StatelessWidget {
   const MakasbiApp({super.key});
@@ -84,6 +88,9 @@ class Site {
       selector: j['s'], balanceUrl: j['b'], page: j['p'], withdraw: j['w'], minW: (j['m'] as num?)?.toDouble(), logged: j['l'] as bool?, currency: j['c'] ?? 'USD');
 
   String get host => Uri.tryParse(url)?.host ?? url;
+
+  /// موقع افتراضي من البرنامج: مينفعش يتعدل
+  bool get isDefault => defaultSites.any((d) => baseHost(d[1]) == baseHost(url));
   String get iconUrl => 'https://www.google.com/s2/favicons?sz=128&domain=$host';
 }
 
@@ -349,6 +356,10 @@ class _HomePageState extends State<HomePage> {
       .showSnackBar(SnackBar(content: Text(t)));
 
   Future<void> _editSite([Site? site]) async {
+    if (site != null && site.isDefault) {
+      _msg('ده موقع أساسي في البرنامج ومينفعش يتعدل');
+      return;
+    }
     if (site == null && !await requireSub(context)) return;
     if (!mounted) return;
     setState(() {}); // تحديث شارة الاشتراك
@@ -742,7 +753,7 @@ class _HomePageState extends State<HomePage> {
         child: Column(children: [
           Container(
             margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            padding: const EdgeInsets.fromLTRB(18, 22, 18, 30),
             decoration: BoxDecoration(
               gradient: const LinearGradient(colors: [Color(0xFF15803D), Color(0xFF22C55E)]),
               borderRadius: BorderRadius.circular(18),
