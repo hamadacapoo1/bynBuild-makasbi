@@ -10,9 +10,17 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
+
+import 'browser.dart';
 
 const repo = String.fromEnvironment('REPO');
+
+const defaultSites = [
+  ['PR Social', 'https://pr.social/?ref=8645fc71'],
+  ['تفاعل', 'https://tfa3al.com/?ref=1D8F462E'],
+  ['VieFaucet', 'https://viefaucet.com?r=668bf78133803bd06aeaa479'],
+  ['Aviso', 'https://aviso.bz/tasks-youtube'],
+];
 
 void main() => runApp(const MakasbiApp());
 
@@ -45,11 +53,14 @@ class Site {
   String name;
   String url;
   double amount;
-  Site(this.name, this.url, this.amount);
+  String? selector; // مكان الرصيد في صفحة الموقع
+  String? balanceUrl; // الصفحة اللي فيها الرصيد
+  Site(this.name, this.url, this.amount, {this.selector, this.balanceUrl});
 
-  Map<String, dynamic> toJson() => {'n': name, 'u': url, 'a': amount};
-  factory Site.fromJson(Map<String, dynamic> j) =>
-      Site(j['n'] ?? '', j['u'] ?? '', (j['a'] ?? 0).toDouble());
+  Map<String, dynamic> toJson() => {'n': name, 'u': url, 'a': amount, 's': selector, 'b': balanceUrl};
+  factory Site.fromJson(Map<String, dynamic> j) => Site(
+      j['n'] ?? '', j['u'] ?? '', (j['a'] ?? 0).toDouble(),
+      selector: j['s'], balanceUrl: j['b']);
 
   String get host => Uri.tryParse(url)?.host ?? url;
   String get iconUrl => 'https://www.google.com/s2/favicons?sz=128&domain=$host';
@@ -76,6 +87,7 @@ class _HomePageState extends State<HomePage> {
   SharedPreferences? prefs;
   String version = '';
   bool updating = false;
+  bool refreshing = false;
 
   double get total => sites.fold(0, (s, e) => s + e.amount);
 
@@ -91,13 +103,46 @@ class _HomePageState extends State<HomePage> {
     if (raw != null) {
       sites = (jsonDecode(raw) as List).map((e) => Site.fromJson(e)).toList();
     }
+    if (!(prefs!.getBool('defaults_v1') ?? false)) {
+      final hosts = sites.map((e) => e.host).toSet();
+      for (final d in defaultSites) {
+        final s = Site(d[0], d[1], 0);
+        if (!hosts.contains(s.host)) sites.add(s);
+      }
+      await prefs!.setBool('defaults_v1', true);
+      await _save();
+    }
     for (final s in sites) {
       ctrls[s] = TextEditingController(text: s.amount == 0 ? '' : fmt(s.amount));
     }
     final info = await PackageInfo.fromPlatform();
     version = info.version;
     if (mounted) setState(() {});
-    if (!(prefs!.getBool('asked_install') ?? false)) _askInstallPermission();
+    if (!(prefs!.getBool('asked_install') ?? false)) await _askInstallPermission();
+    _refreshBalances();
+  }
+
+  Future<void> _refreshBalances() async {
+    final list = sites.where((s) => s.selector != null && s.balanceUrl != null).toList();
+    if (list.isEmpty || refreshing) return;
+    setState(() => refreshing = true);
+    for (final s in list) {
+      final v = await readBalanceHeadless(s.balanceUrl!, s.selector!);
+      if (v != null && mounted) {
+        setState(() {
+          s.amount = v;
+          ctrls[s]?.text = fmt(v);
+        });
+      }
+    }
+    await _save();
+    if (mounted) setState(() => refreshing = false);
+  }
+
+  void _siteChanged(Site s) {
+    if (!mounted) return;
+    setState(() => ctrls[s]?.text = s.amount == 0 ? '' : fmt(s.amount));
+    _save();
   }
 
   Future<void> _save() async =>
@@ -141,6 +186,11 @@ class _HomePageState extends State<HomePage> {
           ),
         ]),
         actions: [
+          if (site?.selector != null)
+            TextButton(
+              onPressed: () => Navigator.pop(c, 'noauto'),
+              child: const Text('إيقاف القراءة التلقائية'),
+            ),
           if (site != null)
             TextButton(
               onPressed: () => Navigator.pop(c, 'delete'),
@@ -151,7 +201,11 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
     );
-    if (res == 'delete' && site != null) {
+    if (res == 'noauto' && site != null) {
+      setState(() => site
+        ..selector = null
+        ..balanceUrl = null);
+    } else if (res == 'delete' && site != null) {
       setState(() {
         sites.remove(site);
         ctrls.remove(site)?.dispose();
@@ -175,10 +229,10 @@ class _HomePageState extends State<HomePage> {
     _save();
   }
 
-  Future<void> _open(Site s) async {
-    final ok = await launchUrl(Uri.parse(s.url), mode: LaunchMode.externalApplication);
-    if (!ok && mounted) _msg('تعذّر فتح الموقع');
-  }
+  void _open(Site s) => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => BrowserPage(site: s, onUpdate: () => _siteChanged(s))),
+      );
 
   // ================= التحديث =================
   bool _newer(String a, String b) {
@@ -332,37 +386,48 @@ class _HomePageState extends State<HomePage> {
       ),
       body: GestureDetector(
         onTap: () => FocusScope.of(context).unfocus(),
-        child: GridView.builder(
-          padding: const EdgeInsets.all(12),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: cols,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
-            childAspectRatio: 0.72,
+        child: Column(children: [
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF15803D), Color(0xFF22C55E)]),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(children: [
+              const Icon(Icons.account_balance_wallet_rounded, color: Colors.white),
+              const SizedBox(width: 10),
+              const Text('الرصيد',
+                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+              const Spacer(),
+              Text('\$${fmt(total)}',
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+            ]),
           ),
-          itemCount: sites.length + 1,
-          itemBuilder: (_, i) => i == sites.length ? _addCard() : _siteCard(sites[i]),
-        ),
-      ),
-      bottomNavigationBar: SafeArea(
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(colors: [Color(0xFF15803D), Color(0xFF22C55E)]),
-            borderRadius: BorderRadius.circular(18),
+          if (refreshing)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(24, 6, 24, 0),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _refreshBalances,
+              child: GridView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(12),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: cols,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 0.72,
+              ),
+              itemCount: sites.length + 1,
+              itemBuilder: (_, i) => i == sites.length ? _addCard() : _siteCard(sites[i]),
+            ),
+            ),
           ),
-          child: Row(children: [
-            const Icon(Icons.account_balance_wallet_rounded, color: Colors.white),
-            const SizedBox(width: 10),
-            const Text('الإجمالي',
-                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-            const Spacer(),
-            Text('\$${fmt(total)}',
-                textDirection: TextDirection.ltr,
-                style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
-          ]),
-        ),
+        ]),
       ),
     );
   }
@@ -418,10 +483,19 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Text(s.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Flexible(
+                      child: Text(s.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                    ),
+                    if (s.selector != null)
+                      const Padding(
+                        padding: EdgeInsetsDirectional.only(start: 3),
+                        child: Icon(Icons.autorenew, size: 14, color: Color(0xFF16A34A)),
+                      ),
+                  ]),
                 ]),
               ),
             ),

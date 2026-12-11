@@ -20,6 +20,8 @@ if '</queries>' in s:
     s = s.replace('</queries>', view_q + '    </queries>', 1)
 else:
     s = s.replace('</manifest>', '    <queries>\n' + view_q + '    </queries>\n</manifest>', 1)
+if 'usesCleartextTraffic' not in s:
+    s = s.replace('<application', '<application\n        android:usesCleartextTraffic="true"', 1)
 m.write_text(s, encoding='utf-8')
 
 # ===== Signing =====

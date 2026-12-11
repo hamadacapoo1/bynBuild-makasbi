@@ -39,6 +39,7 @@ jobs:
           rm -rf test
           base64 -d keystore/upload.jks.b64 > android/app/upload.jks
           python3 tool/patch_android.py
+          base64 -d tool/icon_res.b64 | tar xz -C android/app/src/main/res
 
       - name: Read version
         id: ver
