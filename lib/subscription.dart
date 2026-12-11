@@ -260,7 +260,7 @@ class _SubPageState extends State<SubPage> {
           colors: const [Color(0xFF25D366), Color(0xFF128C7E)],
           onTap: () => launchUrl(
             Uri.parse('https://wa.me/$ownerWhatsapp?text=${Uri.encodeComponent(
-                'عايز أشترك في مكاسبي\nالمدة: ${planName(p.$1)} (${p.$2} جنيه)\nكود جهازي: ${Sub.deviceId}\nوده سكرين التحويل:')}'),
+                'عايز أشترك في earnow\nالمدة: ${planName(p.$1)} (${p.$2} جنيه)\nكود جهازي: ${Sub.deviceId}\nوده سكرين التحويل:')}'),
             mode: LaunchMode.externalApplication,
           ),
         ),

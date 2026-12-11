@@ -119,6 +119,16 @@ final visScript = UserScript(
   forMainFrameOnly: true,
 );
 
+// بيلقط التكبير/التصغير بالصوابع (أو الضغطتين السريعتين) ويبلّغ البرنامج عشان يحفظه
+const pinchJs = r'''(function(){if(window.__pz)return;window.__pz=1;var base=null,pinch=false,lt=0,tm=null;function Z(){var v=window.visualViewport;if(!v||!v.width)return null;return (screen.width||0)/v.width;}function done(){clearTimeout(tm);tm=setTimeout(function(){var z=Z();if(z&&base&&Math.abs(z-base)/base>0.04){try{window.flutter_inappwebview.callHandler('zoomChanged',z);}catch(e){}}base=null;pinch=false;},450);}document.addEventListener('touchstart',function(e){var n=Date.now();if(e.touches.length>=2||n-lt<350)pinch=true;lt=n;if(pinch&&base===null)base=Z();clearTimeout(tm);},{capture:true,passive:true});document.addEventListener('touchend',function(e){if(pinch&&e.touches.length===0)done();},{capture:true,passive:true});})();''';
+
+final pinchScript = UserScript(
+  groupName: 'bpinch',
+  source: pinchJs,
+  injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+  forMainFrameOnly: true,
+);
+
 const zoomKey = 'browser_zoom';
 
 // يدوّر على الرصيد لوحده: عنصر فيه رقم وجنبه كلمة زي Balance / رصيد / Баланс
@@ -141,9 +151,9 @@ String? balanceLabel(String url) {
 String? balanceSource(Site s) =>
     baseHost(s.url) == 'viefaucet.com' ? 'https://viefaucet.com/app/dashboard' : s.withdraw;
 
-// VieFaucet: الرقم الأخضر اللي جنبه USD وتحت كلمة Balance في الداشبورد
+// VieFaucet: الرقم اللي جنب كلمة USDT فوق في الداشبورد
 const _vieJs = _selJs +
-    r'''(function(){var LB=/^\s*balance\s*:?\s*$/i,all=document.querySelectorAll('body *'),labs=[];for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|OPTION|SELECT)$/i.test(e.tagName))continue;if(LB.test((e.innerText||e.textContent||''))&&e.children.length==0)labs.push(e);}var NUM=/^[^\d]{0,3}\d[\d\s.,]*[^\d]{0,6}$/;function green(el){var m=(getComputedStyle(el).color||'').match(/\d+(\.\d+)?/g);if(!m)return false;var r=+m[0],g=+m[1],b=+m[2];return g>r+25&&g>b+25;}for(var li=0;li<labs.length;li++){var lab=labs[li],node=lab;for(var up=0;up<6&&node;up++){var q=node.querySelectorAll('*'),best=null,bs=-1;for(var j=0;j<q.length;j++){var c=q[j];if(c===lab||c.children.length>0)continue;if(!(lab.compareDocumentPosition(c)&4))continue;var tx=(c.innerText||c.textContent||'').trim();if(!tx||tx.length>24||!NUM.test(tx))continue;var p=c.parentElement,ctx=((p&&(p.innerText||p.textContent))||'')+' '+((c.nextElementSibling&&(c.nextElementSibling.innerText||''))||'');var sc=0;if(/usd/i.test(tx+' '+ctx))sc+=3;if(green(c))sc+=3;if(sc>bs){bs=sc;best=c;}}if(best&&bs>=3)return JSON.stringify({sel:__sel(best),text:(best.innerText||best.textContent||'').trim(),url:location.href});node=node.parentElement;}}return null;})()''';
+    r'''(function(){var NUM=/^[^\d]{0,3}\d[\d\s.,]*[^\d]{0,6}$/,HAS=/\d[\d\s.,]*\s*usdt|usdt\s*[:\-]?\s*\d[\d\s.,]*/i,all=document.querySelectorAll('body *'),cands=[];function rc(e){return e.getBoundingClientRect();}function top(e){return rc(e).top+(window.pageYOffset||0);}for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|OPTION|SELECT)$/i.test(e.tagName))continue;var r=rc(e);if(r.width<=0||r.height<=0)continue;var t=(e.innerText||e.textContent||'').trim();if(!t||t.length>40||!/usdt/i.test(t))continue;var deeper=false;for(var k=0;k<e.children.length;k++){if(/usdt/i.test(e.children[k].textContent||'')){deeper=true;break;}}if(deeper)continue;cands.push(e);}cands.sort(function(a,b){return top(a)-top(b);});function out(el){return JSON.stringify({sel:__sel(el),text:(el.innerText||el.textContent||'').trim(),url:location.href});}for(var ci=0;ci<cands.length;ci++){var lab=cands[ci],lt=(lab.innerText||lab.textContent||'').trim();if(HAS.test(lt))return out(lab);var lr=rc(lab),lx=lr.left+lr.width/2,ly=lr.top+lr.height/2,node=lab.parentElement;for(var up=0;up<4&&node;up++){var q=node.querySelectorAll('*'),best=null,bd=1e9;for(var j=0;j<q.length;j++){var c=q[j];if(c===lab||lab.contains(c)||c.children.length>0)continue;var cr=rc(c);if(cr.width<=0||cr.height<=0)continue;var tx=(c.innerText||c.textContent||'').trim();if(!tx||tx.length>24||/usdt/i.test(tx)||!NUM.test(tx))continue;var dx=cr.left+cr.width/2-lx,dy=cr.top+cr.height/2-ly;if(Math.abs(dy)>60)continue;var d=Math.sqrt(dx*dx+dy*dy);if(d<bd){bd=d;best=c;}}if(best)return out(best);node=node.parentElement;}}return null;})()''';
 
 const _labelJs = _selJs +
     r'''(function(){function N(x){return (x||'').replace(/[\u064B-\u065F\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();}var RX=/الارباح المعتمده المتاحه للسحب/,all=document.querySelectorAll('body *'),lab=null;for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|OPTION|SELECT)$/i.test(e.tagName))continue;var t=N(e.textContent);if(!RX.test(t)||t.length>120)continue;var deeper=false;for(var k=0;k<e.children.length;k++){if(RX.test(N(e.children[k].textContent))){deeper=true;break;}}if(!deeper){lab=e;break;}}if(!lab)return null;var NUM=/^[^\d]{0,3}\d[\d\s.,]*[^\d]{0,6}$/;function pick(root){var q=root.querySelectorAll('*'),best=null;for(var j=0;j<q.length;j++){var c=q[j];if(c===lab||lab.contains(c)||c.children.length>0)continue;if(!(lab.compareDocumentPosition(c)&4))continue;var tx=(c.innerText||c.textContent||'').trim();if(tx&&tx.length<=20&&NUM.test(tx)){best=c;break;}}return best;}var own=N(lab.innerText||lab.textContent||'').replace(RX,'');if(/\d/.test(own)&&own.length<=20){return JSON.stringify({sel:__sel(lab),text:(lab.innerText||lab.textContent||'').replace(/[^\d.,\s]/g,' ').trim(),url:location.href});}var node=lab,found=null;for(var up=0;up<5&&node&&!found;up++){found=pick(node);node=node.parentElement;}if(!found)return null;return JSON.stringify({sel:__sel(found),text:(found.innerText||found.textContent||'').trim(),url:location.href});})()''';
@@ -278,8 +288,14 @@ class BrowserPage extends StatefulWidget {
   final VoidCallback onUpdate;
   final List<String>? restoreTabs; // تبويبات محفوظة لو البرنامج اتقفل وهو فاتح المتصفح
   final int restoreIndex;
+  final int initialZoom; // آخر نسبة عرض محفوظة
   const BrowserPage(
-      {super.key, required this.site, required this.onUpdate, this.restoreTabs, this.restoreIndex = 0});
+      {super.key,
+      required this.site,
+      required this.onUpdate,
+      this.restoreTabs,
+      this.restoreIndex = 0,
+      this.initialZoom = 75});
   @override
   State<BrowserPage> createState() => _BrowserPageState();
 }
@@ -294,7 +310,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
   final addrFocus = FocusNode();
   Timer? _liveTimer;
   bool _liveBusy = false;
-  int zoom = 75; // نسبة عرض المتصفح (الافتراضي 75%)
+  late int zoom = widget.initialZoom.clamp(30, 200); // نسبة عرض المتصفح المحفوظة (الافتراضي 75%)
 
   BTab get t => tabs[cur];
   Site get site => widget.site;
@@ -884,7 +900,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
         windowId: tab.windowId,
         initialUrlRequest: tab.windowId == null ? URLRequest(url: WebUri(tab.url)) : null,
         initialSettings: webSettings(),
-        initialUserScripts: UnmodifiableListView([visScript, stateScript(tab == t, zoom / 100)]),
+        initialUserScripts: UnmodifiableListView([visScript, pinchScript, stateScript(tab == t, zoom / 100)]),
         pullToRefreshController: tab.ptr,
         onWebViewCreated: (c) {
           tab.c = c;
@@ -893,6 +909,16 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
               handlerName: 'titleChanged',
               callback: (a) {
                 _setTitle(tab, a.isNotEmpty ? a[0]?.toString() : null);
+                return null;
+              });
+          c.addJavaScriptHandler(
+              handlerName: 'zoomChanged',
+              callback: (a) {
+                final v = a.isNotEmpty && a[0] is num ? (a[0] as num).toDouble() : 0.0;
+                if (v > 0) {
+                  final z = (v * 100).round().clamp(30, 200);
+                  if ((z - zoom).abs() >= 2) _setZoom(z);
+                }
                 return null;
               });
           c.addJavaScriptHandler(

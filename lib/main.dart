@@ -45,7 +45,7 @@ class MakasbiApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'مكاسبي',
+      title: 'earnow',
       debugShowCheckedModeBanner: false,
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar')],
@@ -492,7 +492,10 @@ class _HomePageState extends State<HomePage> {
         context,
         MaterialPageRoute(
             builder: (_) => BrowserPage(
-                site: s, onUpdate: () => _siteChanged(s), restoreTabs: url == null ? null : [url])),
+                site: s,
+                onUpdate: () => _siteChanged(s),
+                restoreTabs: url == null ? null : [url],
+                initialZoom: prefs?.getInt(zoomKey) ?? 75)),
       );
 
   void _openWithdraw() => Navigator.push(
@@ -515,6 +518,7 @@ class _HomePageState extends State<HomePage> {
             onUpdate: () => _siteChanged(s),
             restoreTabs: List<String>.from(m['tabs'] ?? []),
             restoreIndex: (m['cur'] ?? 0) as int,
+            initialZoom: prefs?.getInt(zoomKey) ?? 75,
           ),
         ),
       );
@@ -623,7 +627,7 @@ class _HomePageState extends State<HomePage> {
     try {
       final resp = await client.send(http.Request('GET', Uri.parse(url))).timeout(const Duration(seconds: 15));
       if (resp.statusCode != 200) return null;
-      file = File('${(await getTemporaryDirectory()).path}/makasbi-$ver.apk');
+      file = File('${(await getTemporaryDirectory()).path}/earnow-$ver.apk');
       final sink = file.openWrite();
       final sw = Stopwatch()..start();
       var got = 0;
@@ -693,7 +697,7 @@ class _HomePageState extends State<HomePage> {
       final resp = await client.send(http.Request('GET', Uri.parse(url)));
       if (resp.statusCode != 200) throw 'فشل التحميل (${resp.statusCode})';
       final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/makasbi-$ver.apk');
+      final file = File('${dir.path}/earnow-$ver.apk');
       final sink = file.openWrite();
       final len = resp.contentLength ?? 0;
       var got = 0;
@@ -724,7 +728,7 @@ class _HomePageState extends State<HomePage> {
     const cols = 4; // 4 مواقع في الصف
     return Scaffold(
       appBar: AppBar(
-        title: Text('مكاسبي', style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Text('earnow', style: const TextStyle(fontWeight: FontWeight.bold)),
         centerTitle: true,
         actions: [
           Padding(
