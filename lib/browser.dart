@@ -257,31 +257,92 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
     _liveTimer = Timer.periodic(const Duration(seconds: 1), (_) => _liveRead());
   }
 
-  /// كل ثانية: لو التبويب الحالي على صفحة الرصيد، يقرا الرقم الظاهر ويحدّثه من غير ما يعيد تحميل الصفحة
+  bool _bgBusy = false;
+  DateTime _bgNext = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _applyBalance(double v) {
+    if (v == site.amount) return;
+    site.amount = v;
+    widget.onUpdate();
+    _ss(() {});
+  }
+
+  /// كل ثانية: رصيد الموقع بيتحدّث لوحده وأنت بتتصفح.
+  /// - لو التبويب على صفحة الرصيد: يقرا الرقم الظاهر من غير إعادة تحميل.
+  /// - لو على أي صفحة تانية في الموقع: يقرا الرصيد من صفحة الرصيد في الخلفية.
   Future<void> _liveRead() async {
-    if (_liveBusy || !mounted || picking || site.off || tabs.isEmpty) return;
+    if (!mounted || picking || site.off || tabs.isEmpty) return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     final wd = balanceSource(site);
+    if (wd == null) return;
     final c = t.c;
-    if (wd == null || c == null || !samePage(t.url, wd)) return;
-    _liveBusy = true;
-    try {
-      if (!await readyToRead(c, wd)) return;
-      double? raw;
-      if (balanceLabel(wd) != null) {
-        raw = (await detectByLabel(c, wd))?.$1;
-      } else if (site.auto) {
-        raw = parseAmount((await c.evaluateJavascript(source: readJs(site.selector!)))?.toString());
+    if (c != null && samePage(t.url, wd)) {
+      if (_liveBusy) return;
+      _liveBusy = true;
+      try {
+        if (!await readyToRead(c, wd)) return;
+        double? raw;
+        if (balanceLabel(wd) != null) {
+          raw = (await detectByLabel(c, wd))?.$1;
+        } else if (site.auto) {
+          raw = parseAmount((await c.evaluateJavascript(source: readJs(site.selector!)))?.toString());
+        }
+        final v = raw == null ? null : toUsd(site, raw);
+        if (v != null) _applyBalance(v);
+      } catch (_) {
+      } finally {
+        _liveBusy = false;
       }
-      final v = raw == null ? null : toUsd(site, raw);
-      if (v != null && v != site.amount) {
-        site.amount = v;
-        widget.onUpdate();
+      return;
+    }
+    if (_bgBusy || DateTime.now().isBefore(_bgNext)) return;
+    _bgBusy = true;
+    var ok = false;
+    try {
+      final r = await readBalanceHeadless(wd, site.auto ? site.selector : null, onLogin: (v) {
+        site.logged = v;
+        _ss(() {});
+      });
+      final usd = r == null ? null : toUsd(site, r.$1);
+      if (r != null && usd != null && mounted && !site.off) {
+        ok = true;
+        if (balanceLabel(wd) != null) {
+          site.balanceUrl = r.$3;
+        } else if (!site.auto) {
+          site
+            ..selector = r.$2
+            ..balanceUrl = r.$3;
+        }
+        _applyBalance(usd);
       }
     } catch (_) {
     } finally {
-      _liveBusy = false;
+      _bgBusy = false;
+      _bgNext = DateTime.now().add(Duration(seconds: ok ? 2 : 10));
     }
   }
+
+  /// شريط رصيد الموقع اللي فوق المتصفح
+  Widget _balanceBar() => Container(
+        width: double.infinity,
+        color: const Color(0xFFF0FDF4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        child: Row(children: [
+          const Icon(Icons.account_balance_wallet_rounded, size: 18, color: Color(0xFF15803D)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              site.logged == false ? '${site.name} — سجّل دخول عشان يتقري الرصيد' : 'رصيد ${site.name}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ),
+          Text('\$${fmtBal(site.amount)}',
+              textDirection: TextDirection.ltr,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF15803D))),
+        ]),
+      );
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -877,6 +938,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
           ),
         ),
         body: Column(children: [
+          _balanceBar(),
           if (picking)
             Container(
               width: double.infinity,
