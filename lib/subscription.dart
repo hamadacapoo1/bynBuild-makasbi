@@ -8,8 +8,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 // ================= إعدادات الاشتراك =================
-const subPrice = '500 جنيه'; // سعر الاشتراك الشهري، مثلًا: '50 جنيه' (فاضي = مايظهرش)
-const ownerWhatsapp = '201552525709'; // رقم واتساب صاحب البرنامج بالكود الدولي، مثلًا: '201xxxxxxxxx'
+const payNumber = '01097598838'; // رقم التحويل
+const ownerWhatsapp = '201552525709';
+
+// مدد الاشتراك وأسعارها: (عدد الشهور، السعر بالجنيه)
+const subPlans = [(1, 500), (3, 1500), (6, 3000), (12, 6000)];
+
+String planName(int m) => switch (m) { 1 => 'شهر', 2 => 'شهرين', 12 => 'سنة', _ => '$m شهور' }; // رقم واتساب صاحب البرنامج بالكود الدولي، مثلًا: '201xxxxxxxxx'
 
 const _secret = '8bbbbd7e77d0258b5b3fbbaa704f861500f776eda35ccab4';
 const _ownerHash = 'd42f867de2f66e253b9feb856d01a5978e77637ebb8bbf5e883ee05c3db29d58';
@@ -72,19 +77,20 @@ class Sub {
 /// يطلب الاشتراك. بيرجع true لو المستخدم مشترك (أو فعّل دلوقتي)
 Future<bool> requireSub(BuildContext context) async {
   if (Sub.active) return true;
-  return await showDialog<bool>(context: context, builder: (_) => const SubDialog()) ?? false;
+  return await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const SubPage())) ?? false;
 }
 
-class SubDialog extends StatefulWidget {
-  const SubDialog({super.key});
+class SubPage extends StatefulWidget {
+  const SubPage({super.key});
   @override
-  State<SubDialog> createState() => _SubDialogState();
+  State<SubPage> createState() => _SubPageState();
 }
 
-class _SubDialogState extends State<SubDialog> {
+class _SubPageState extends State<SubPage> {
   final code = TextEditingController();
   String? err;
   int taps = 0;
+  int plan = 0;
 
   Future<void> _activate() async {
     if (await Sub.activate(code.text)) {
@@ -94,96 +100,189 @@ class _SubDialogState extends State<SubDialog> {
     }
   }
 
+  void _copy(String v, String m) {
+    Clipboard.setData(ClipboardData(text: v));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  Widget _box({required Widget child, Color bg = Colors.white, Color? border}) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(16),
+          border: border == null ? null : Border.all(color: border),
+          boxShadow: const [BoxShadow(color: Color(0x10000000), blurRadius: 8, offset: Offset(0, 3))],
+        ),
+        child: child,
+      );
+
+  Widget _copyRow(IconData icon, String label, String value, String msg) => InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _copy(value, msg),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(children: [
+            Icon(icon, size: 20, color: const Color(0xFFD97706)),
+            const SizedBox(width: 8),
+            Text(label),
+            const Spacer(),
+            Text(value,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, letterSpacing: 1)),
+            const SizedBox(width: 8),
+            const Icon(Icons.copy_rounded, size: 18, color: Colors.grey),
+          ]),
+        ),
+      );
+
+  Widget _step(int n, String t) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          CircleAvatar(
+            radius: 11,
+            backgroundColor: const Color(0xFF16A34A),
+            child: Text('$n', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(t)),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     final expired = Sub.expiry != null && !Sub.active;
-    return AlertDialog(
-      contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-      title: GestureDetector(
-        // 5 ضغطات على العنوان = لوحة صاحب البرنامج
-        onTap: () {
-          if (++taps >= 5) {
-            taps = 0;
-            ownerPanel(context);
-          }
-        },
-        child: Column(children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(colors: [Color(0xFFF59E0B), Color(0xFFFBBF24)]),
-            ),
-            child: const Icon(Icons.workspace_premium_rounded, color: Colors.white, size: 34),
-          ),
-          const SizedBox(height: 10),
-          Text(expired ? 'اشتراكك خلص' : 'الاشتراك الشهري',
-              style: const TextStyle(fontWeight: FontWeight.bold)),
-        ]),
-      ),
-      content: SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('إضافة المواقع متاحة للمشتركين بس.\nابعت كود جهازك لصاحب البرنامج، وبعد الدفع هيبعتلك كود التفعيل.',
-              textAlign: TextAlign.center),
-          if (subPrice.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text('السعر: $subPrice في الشهر',
-                style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF15803D))),
-          ],
-          const SizedBox(height: 12),
-          InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () {
-              Clipboard.setData(ClipboardData(text: Sub.deviceId));
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم نسخ كود الجهاز')));
-            },
+    final p = subPlans[plan];
+    return Scaffold(
+      appBar: AppBar(title: const Text('الاشتراك'), centerTitle: true),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        GestureDetector(
+          // 5 ضغطات على التاج = لوحة صاحب البرنامج
+          onTap: () {
+            if (++taps >= 5) {
+              taps = 0;
+              ownerPanel(context);
+            }
+          },
+          child: Center(
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF0FDF4),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFF86EFAC)),
+              padding: const EdgeInsets.all(16),
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(colors: [Color(0xFFF59E0B), Color(0xFFFBBF24)]),
               ),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                const Text('كود جهازك: '),
-                Text(Sub.deviceId,
-                    textDirection: TextDirection.ltr,
-                    style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 2)),
-                const SizedBox(width: 8),
-                const Icon(Icons.copy_rounded, size: 18),
-              ]),
+              child: const Icon(Icons.workspace_premium_rounded, color: Colors.white, size: 40),
             ),
           ),
-          if (ownerWhatsapp.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            TextButton.icon(
-              icon: const Icon(Icons.chat_rounded, color: Color(0xFF25D366)),
-              label: const Text('اشترك عن طريق واتساب'),
-              onPressed: () => launchUrl(
-                Uri.parse('https://wa.me/$ownerWhatsapp?text=${Uri.encodeComponent('عايز أشترك في مكاسبي، كود جهازي: ${Sub.deviceId}')}'),
-                mode: LaunchMode.externalApplication,
+        ),
+        const SizedBox(height: 10),
+        Text(expired ? 'اشتراكك خلص' : 'اشترك وضيف مواقعك',
+            textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 4),
+        const Text('إضافة المواقع متاحة للمشتركين بس', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
+        const SizedBox(height: 16),
+        // ===== الأسعار =====
+        const Text('اختار مدة الاشتراك', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          childAspectRatio: 1.5,
+          children: [
+            for (var i = 0; i < subPlans.length; i++)
+              InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () => setState(() => plan = i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  decoration: BoxDecoration(
+                    gradient: i == plan
+                        ? const LinearGradient(colors: [Color(0xFF16A34A), Color(0xFF10B981)])
+                        : null,
+                    color: i == plan ? null : Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: i == plan ? Colors.transparent : const Color(0xFFD1FAE5), width: 1.5),
+                    boxShadow: const [BoxShadow(color: Color(0x10000000), blurRadius: 8, offset: Offset(0, 3))],
+                  ),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Text(planName(subPlans[i].$1),
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, color: i == plan ? Colors.white : Colors.black87)),
+                    const SizedBox(height: 4),
+                    Text('${subPlans[i].$2} ج',
+                        style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: i == plan ? Colors.white : const Color(0xFF15803D))),
+                  ]),
+                ),
               ),
-            ),
           ],
-          const SizedBox(height: 12),
-          TextField(
-            controller: code,
-            textAlign: TextAlign.center,
-            textDirection: TextDirection.ltr,
-            textCapitalization: TextCapitalization.characters,
-            decoration: InputDecoration(
-              labelText: 'كود التفعيل',
-              errorText: err,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        const SizedBox(height: 16),
+        // ===== طريقة الاشتراك =====
+        _box(
+          bg: const Color(0xFFFFFBEB),
+          border: const Color(0xFFFCD34D),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('طريقة الاشتراك', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            _step(1, 'حوّل ${p.$2} جنيه على رقم التحويل'),
+            _step(2, 'خد سكرين شوت بالتحويل'),
+            _step(3, 'ابعت السكرين مع كود جهازك على واتساب'),
+            _step(4, 'هيوصلك كود التفعيل، حطه تحت ودوس تفعيل'),
+            const Divider(height: 20),
+            _copyRow(Icons.account_balance_wallet_rounded, 'رقم التحويل', payNumber, 'تم نسخ رقم التحويل'),
+            _copyRow(Icons.smartphone_rounded, 'كود جهازك', Sub.deviceId, 'تم نسخ كود الجهاز'),
+          ]),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(12)),
+          child: const Row(children: [
+            Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626)),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text('مهم: لازم تبعت سكرين التحويل مع كود جهازك، من غيرهم مش هيتم التفعيل',
+                  style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF991B1B))),
             ),
-            onSubmitted: (_) => _activate(),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        GlowButton(
+          label: 'ابعت السكرين على واتساب',
+          icon: Icons.chat_rounded,
+          colors: const [Color(0xFF25D366), Color(0xFF128C7E)],
+          onTap: () => launchUrl(
+            Uri.parse('https://wa.me/$ownerWhatsapp?text=${Uri.encodeComponent(
+                'عايز أشترك في مكاسبي\nالمدة: ${planName(p.$1)} (${p.$2} جنيه)\nكود جهازي: ${Sub.deviceId}\nوده سكرين التحويل:')}'),
+            mode: LaunchMode.externalApplication,
           ),
-        ]),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
-        FilledButton(onPressed: _activate, child: const Text('تفعيل')),
-      ],
+        ),
+        const SizedBox(height: 20),
+        // ===== التفعيل =====
+        TextField(
+          controller: code,
+          textAlign: TextAlign.center,
+          textDirection: TextDirection.ltr,
+          textCapitalization: TextCapitalization.characters,
+          decoration: InputDecoration(
+            labelText: 'كود التفعيل',
+            errorText: err,
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          onSubmitted: (_) => _activate(),
+        ),
+        const SizedBox(height: 10),
+        GlowButton(label: 'تفعيل', icon: Icons.lock_open_rounded, onTap: _activate),
+        const SizedBox(height: 20),
+      ]),
     );
   }
 }
@@ -237,8 +336,8 @@ Future<void> ownerPanel(BuildContext context) async {
             const SizedBox(width: 12),
             DropdownButton<int>(
               value: months,
-              items: const [1, 2, 3, 6, 12]
-                  .map((m) => DropdownMenuItem(value: m, child: Text(m == 1 ? 'شهر' : '$m شهور')))
+              items: subPlans
+                  .map((p) => DropdownMenuItem(value: p.$1, child: Text(planName(p.$1))))
                   .toList(),
               onChanged: (v) => ss(() => months = v ?? 1),
             ),

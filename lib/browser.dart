@@ -224,8 +224,10 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
     if (v.isEmpty) return;
     final isUrl = v.contains('.') && !v.contains(' ');
     final url = isUrl ? normalizeUrl(v) : 'https://www.google.com/search?q=${Uri.encodeQueryComponent(v)}';
-    t.c?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
     addrFocus.unfocus();
+    _openInApp(Uri.tryParse(url)).then((inApp) {
+      if (!inApp) t.c?.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
+    });
   }
 
   void _newTab(String url, {int? windowId}) => _ss(() {
@@ -333,9 +335,23 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
     _msg('تمام، الرصيد هيتحدث تلقائيًا');
   }
 
+  /// تيك توك وإنستجرام يفتحوا في برامجهم (true = اتفتح في البرنامج)
+  Future<bool> _openInApp(Uri? u) async {
+    if (u == null || !u.scheme.startsWith('http')) return false;
+    final h = u.host.toLowerCase();
+    bool on(String d) => h == d || h.endsWith('.$d');
+    if (!(on('tiktok.com') || on('instagram.com') || on('instagr.am'))) return false;
+    try {
+      return await launchUrl(u, mode: LaunchMode.externalNonBrowserApplication);
+    } catch (_) {
+      return false; // البرنامج مش متسطب: تفتح في المتصفح عادي
+    }
+  }
+
   Future<NavigationActionPolicy> _override(
       InAppWebViewController c, NavigationAction nav) async {
     final u = nav.request.url;
+    if (nav.isForMainFrame && await _openInApp(u)) return NavigationActionPolicy.CANCEL;
     const ok = ['http', 'https', 'about', 'data', 'javascript', 'blob', 'file'];
     if (u == null || ok.contains(u.scheme)) return NavigationActionPolicy.ALLOW;
     final s = u.toString();
@@ -383,9 +399,9 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
             ListTile(
               leading: const Icon(Icons.tab),
               title: const Text('فتح في تبويب جديد'),
-              onTap: () {
+              onTap: () async {
                 Navigator.pop(c);
-                _newTab(link!);
+                if (!await _openInApp(Uri.tryParse(link!))) _newTab(link!);
               },
             ),
             ListTile(
@@ -554,6 +570,7 @@ class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
         onTitleChanged: (c, title) => _ss(() => tab.title = title ?? ''),
         shouldOverrideUrlLoading: _override,
         onCreateWindow: (c, a) async {
+          if (await _openInApp(a.request.url)) return false;
           _newTab(a.request.url?.toString() ?? '', windowId: a.windowId);
           return true;
         },
