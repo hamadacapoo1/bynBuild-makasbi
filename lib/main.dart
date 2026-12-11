@@ -57,6 +57,9 @@ class Site {
   String? balanceUrl; // الصفحة اللي فيها الرصيد
   Site(this.name, this.url, this.amount, {this.selector, this.balanceUrl});
 
+  bool get auto => selector != null && selector!.isNotEmpty; // بيتقري تلقائي
+  bool get off => selector == ''; // المستخدم وقّف القراءة التلقائية
+
   Map<String, dynamic> toJson() => {'n': name, 'u': url, 'a': amount, 's': selector, 'b': balanceUrl};
   factory Site.fromJson(Map<String, dynamic> j) => Site(
       j['n'] ?? '', j['u'] ?? '', (j['a'] ?? 0).toDouble(),
@@ -66,8 +69,8 @@ class Site {
   String get iconUrl => 'https://www.google.com/s2/favicons?sz=128&domain=$host';
 }
 
-String fmt(double v) =>
-    v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+// عرض الرقم كامل من غير تقريب (لحد 8 أرقام عشرية) ومن غير أصفار زيادة
+String fmt(double v) => v.toStringAsFixed(8).replaceFirst(RegExp(r'\.?0+$'), '');
 
 String normalizeUrl(String u) {
   u = u.trim();
@@ -123,15 +126,20 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _refreshBalances() async {
-    final list = sites.where((s) => s.selector != null && s.balanceUrl != null).toList();
+    final list = sites.where((s) => !s.off).toList();
     if (list.isEmpty || refreshing) return;
     setState(() => refreshing = true);
     for (final s in list) {
-      final v = await readBalanceHeadless(s.balanceUrl!, s.selector!);
-      if (v != null && mounted) {
+      final r = await readBalanceHeadless(
+          s.auto ? (s.balanceUrl ?? s.url) : s.url, s.auto ? s.selector : null);
+      if (r != null && mounted && !s.off) {
         setState(() {
-          s.amount = v;
-          ctrls[s]?.text = fmt(v);
+          s.amount = r.$1;
+          if (!s.auto) {
+            s.selector = r.$2;
+            s.balanceUrl = r.$3;
+          }
+          ctrls[s]?.text = fmt(r.$1);
         });
       }
     }
@@ -186,10 +194,15 @@ class _HomePageState extends State<HomePage> {
           ),
         ]),
         actions: [
-          if (site?.selector != null)
+          if (site?.auto ?? false)
             TextButton(
               onPressed: () => Navigator.pop(c, 'noauto'),
               child: const Text('إيقاف القراءة التلقائية'),
+            ),
+          if (site?.off ?? false)
+            TextButton(
+              onPressed: () => Navigator.pop(c, 'autoon'),
+              child: const Text('تشغيل القراءة التلقائية'),
             ),
           if (site != null)
             TextButton(
@@ -201,10 +214,11 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
     );
-    if (res == 'noauto' && site != null) {
+    if ((res == 'noauto' || res == 'autoon') && site != null) {
       setState(() => site
-        ..selector = null
+        ..selector = res == 'noauto' ? '' : null
         ..balanceUrl = null);
+      if (res == 'autoon') _refreshBalances();
     } else if (res == 'delete' && site != null) {
       setState(() {
         sites.remove(site);
@@ -490,7 +504,7 @@ class _HomePageState extends State<HomePage> {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                     ),
-                    if (s.selector != null)
+                    if (s.auto)
                       const Padding(
                         padding: EdgeInsetsDirectional.only(start: 3),
                         child: Icon(Icons.autorenew, size: 14, color: Color(0xFF16A34A)),

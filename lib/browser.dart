@@ -56,14 +56,33 @@ const pickJs = _selJs +
 
 const pickOffJs = 'if(window.__pkoff)window.__pkoff();';
 
+// يدوّر على الرصيد لوحده: عنصر فيه رقم وجنبه كلمة زي Balance / رصيد / Баланс
+// أو الـ id/class بتاعه فيه balance.
+const detectJs = _selJs +
+    r'''(function(){var KW=/balance|баланс|رصيد|wallet|кошел|earning|заработ/i,best=null,bs=-1,all=document.querySelectorAll('body *');for(var i=0;i<all.length&&i<6000;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|svg|OPTION|SELECT)$/i.test(e.tagName))continue;var t=(e.innerText||e.textContent||'').trim();if(!t||t.length>40||!/\d/.test(t))continue;var cls=typeof e.className=='string'?e.className:'';var a=(e.id+' '+cls+' '+(e.getAttribute('title')||'')+' '+(e.getAttribute('data-original-title')||''));var p=e.parentElement,ctx=p?(p.innerText||p.textContent||'').slice(0,90):'';var s=0;if(KW.test(a))s+=5;if(KW.test(t))s+=3;else if(KW.test(ctx))s+=2;else{var pv=e.previousElementSibling;if(pv&&KW.test(pv.innerText||pv.textContent||''))s+=2;}if(s<2)continue;if(/[$₽€]|usd|rub|руб|trx|ltc|doge/i.test(t+' '+ctx))s+=1;if(e.children.length==0)s+=1;s-=t.length/40;if(s>bs){bs=s;best=e;}}if(!best)return null;return JSON.stringify({sel:__sel(best),text:(best.innerText||best.textContent||'').trim(),url:location.href});})()''';
+
+/// بيرجع (الرصيد، مكانه، رابط الصفحة) لو لقاه تلقائيًا
+Future<(double, String, String)?> detectBalance(InAppWebViewController c) async {
+  try {
+    final r = await c.evaluateJavascript(source: detectJs);
+    if (r == null) return null;
+    final m = jsonDecode(r.toString());
+    final v = parseAmount(m['text']?.toString());
+    return v == null ? null : (v, m['sel'].toString(), m['url'].toString());
+  } catch (_) {
+    return null;
+  }
+}
+
 String readJs(String sel) =>
     '(function(){var e=document.querySelector(${jsonEncode(sel)});return e?(e.innerText||e.textContent||"").trim():null;})()';
 
 String baseHost(String url) => (Uri.tryParse(url)?.host ?? '').replaceFirst('www.', '');
 
-/// يفتح صفحة الرصيد في الخلفية (بنفس تسجيل الدخول المحفوظ) ويقرأ الرقم.
-Future<double?> readBalanceHeadless(String url, String sel) async {
-  final done = Completer<double?>();
+/// يفتح الصفحة في الخلفية (بنفس تسجيل الدخول المحفوظ) ويقرأ الرصيد.
+/// لو sel = null بيدوّر على الرصيد لوحده.
+Future<(double, String, String)?> readBalanceHeadless(String url, String? sel) async {
+  final done = Completer<(double, String, String)?>();
   final h = HeadlessInAppWebView(
     initialUrlRequest: URLRequest(url: WebUri(url)),
     initialSettings: webSettings(multi: false),
@@ -71,8 +90,14 @@ Future<double?> readBalanceHeadless(String url, String sel) async {
       for (var i = 0; i < 6 && !done.isCompleted; i++) {
         await Future.delayed(const Duration(seconds: 2));
         try {
-          final v = parseAmount((await c.evaluateJavascript(source: readJs(sel)))?.toString());
-          if (v != null && !done.isCompleted) done.complete(v);
+          final (double, String, String)? r;
+          if (sel != null) {
+            final v = parseAmount((await c.evaluateJavascript(source: readJs(sel)))?.toString());
+            r = v == null ? null : (v, sel, url);
+          } else {
+            r = await detectBalance(c);
+          }
+          if (r != null && !done.isCompleted) done.complete(r);
         } catch (_) {}
       }
     },
@@ -138,8 +163,9 @@ class _BrowserPageState extends State<BrowserPage> {
     if (mounted) setState(f);
   }
 
-  void _msg(String m) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  void _msg(String m) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  }
 
   void _setUrl(BTab tab, String u) {
     tab.url = u;
@@ -180,8 +206,25 @@ class _BrowserPageState extends State<BrowserPage> {
       });
 
   Future<void> _autoRead(BTab tab) async {
-    final sel = site.selector;
-    if (sel == null || picking || baseHost(tab.url) != baseHost(site.url)) return;
+    if (site.off || picking || baseHost(tab.url) != baseHost(site.url)) return;
+    if (!site.auto) {
+      for (final d in [2000, 5000]) {
+        await Future.delayed(Duration(milliseconds: d));
+        if (site.auto || site.off || tab.c == null) return;
+        final r = await detectBalance(tab.c!);
+        if (r != null) {
+          site
+            ..amount = r.$1
+            ..selector = r.$2
+            ..balanceUrl = r.$3;
+          widget.onUpdate();
+          _msg('تم التقاط الرصيد تلقائيًا: ${fmt(r.$1)}');
+          return;
+        }
+      }
+      return;
+    }
+    final sel = site.selector!;
     for (final d in [1500, 4000]) {
       await Future.delayed(Duration(milliseconds: d));
       try {
@@ -408,10 +451,14 @@ class _BrowserPageState extends State<BrowserPage> {
         _startPick();
       case 'noauto':
         site
-          ..selector = null
+          ..selector = ''
           ..balanceUrl = null;
         widget.onUpdate();
         _msg('تم إيقاف القراءة التلقائية');
+      case 'autoon':
+        site.selector = null;
+        widget.onUpdate();
+        _autoRead(t);
     }
   }
 
@@ -518,8 +565,10 @@ class _BrowserPageState extends State<BrowserPage> {
                 const PopupMenuItem(value: 'copy', child: Text('نسخ الرابط')),
                 const PopupMenuItem(value: 'ext', child: Text('فتح في متصفح خارجي')),
                 const PopupMenuItem(value: 'pick', child: Text('تحديد الرصيد من الصفحة')),
-                if (site.selector != null)
+                if (site.auto)
                   const PopupMenuItem(value: 'noauto', child: Text('إيقاف قراءة الرصيد التلقائية')),
+                if (site.off)
+                  const PopupMenuItem(value: 'autoon', child: Text('تشغيل قراءة الرصيد التلقائية')),
               ],
             ),
           ],
