@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'main.dart';
@@ -29,6 +30,11 @@ InAppWebViewSettings webSettings({bool multi = true}) => InAppWebViewSettings(
       useWideViewPort: true,
       loadWithOverviewMode: true,
       mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
+      // يخلّي صفحة المتصفح شغالة في الذاكرة وهو متصغّر فمايعيدش تحميلها
+      rendererPriorityPolicy: RendererPriorityPolicy(
+        rendererRequestedPriority: RendererPriority.RENDERER_PRIORITY_IMPORTANT,
+        waivedWhenNotVisible: false,
+      ),
     );
 
 // ================= قراءة الرصيد =================
@@ -114,28 +120,43 @@ Future<(double, String, String)?> readBalanceHeadless(String url, String? sel) a
 
 // ================= المتصفح =================
 class BTab {
-  final Key key = UniqueKey();
-  final int? windowId;
+  Key key = UniqueKey();
+  int? windowId;
   InAppWebViewController? c;
   String url;
   String title = '';
   double progress = 0;
-  late final PullToRefreshController ptr = PullToRefreshController(
-    settings: PullToRefreshSettings(color: const Color(0xFF16A34A)),
-    onRefresh: () => c?.reload(),
-  );
+  late PullToRefreshController ptr = _mkPtr();
   BTab(this.url, {this.windowId});
+
+  PullToRefreshController _mkPtr() => PullToRefreshController(
+        settings: PullToRefreshSettings(color: const Color(0xFF16A34A)),
+        onRefresh: () => c?.reload(),
+      );
+
+  /// يبني صفحة جديدة لنفس الرابط (لما أندرويد يقفل محرك الصفحة)
+  void reset() {
+    key = UniqueKey();
+    windowId = null;
+    c = null;
+    ptr = _mkPtr();
+  }
 }
+
+const sessionKey = 'browser_session';
 
 class BrowserPage extends StatefulWidget {
   final Site site;
   final VoidCallback onUpdate;
-  const BrowserPage({super.key, required this.site, required this.onUpdate});
+  final List<String>? restoreTabs; // تبويبات محفوظة لو البرنامج اتقفل وهو فاتح المتصفح
+  final int restoreIndex;
+  const BrowserPage(
+      {super.key, required this.site, required this.onUpdate, this.restoreTabs, this.restoreIndex = 0});
   @override
   State<BrowserPage> createState() => _BrowserPageState();
 }
 
-class _BrowserPageState extends State<BrowserPage> {
+class _BrowserPageState extends State<BrowserPage> with WidgetsBindingObserver {
   final tabs = <BTab>[];
   int cur = 0;
   bool picking = false;
@@ -148,12 +169,38 @@ class _BrowserPageState extends State<BrowserPage> {
   @override
   void initState() {
     super.initState();
-    tabs.add(BTab(site.url));
-    addr.text = site.url;
+    final r = widget.restoreTabs?.where((u) => u.startsWith('http')).toList() ?? [];
+    if (r.isEmpty) {
+      tabs.add(BTab(site.url));
+    } else {
+      tabs.addAll(r.map(BTab.new));
+      cur = widget.restoreIndex.clamp(0, tabs.length - 1);
+    }
+    addr.text = t.url;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) _saveSession();
+  }
+
+  /// يحفظ التبويبات المفتوحة علشان لو أندرويد قفل البرنامج في الخلفية يرجع لنفس الصفحات
+  Future<void> _saveSession() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(
+        sessionKey,
+        jsonEncode({
+          'site': site.url,
+          'tabs': tabs.map((e) => e.url).toList(),
+          'cur': cur,
+        }));
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    SharedPreferences.getInstance().then((p) => p.remove(sessionKey));
     addr.dispose();
     addrFocus.dispose();
     super.dispose();
@@ -508,6 +555,7 @@ class _BrowserPageState extends State<BrowserPage> {
         },
         onCloseWindow: (c) => _closeTab(tabs.indexOf(tab)),
         onLongPressHitTestResult: _longPress,
+        onRenderProcessGone: (c, d) => _ss(tab.reset),
         onDownloadStartRequest: (c, r) =>
             launchUrl(r.url, mode: LaunchMode.externalApplication),
         onPermissionRequest: (c, r) async => PermissionResponse(

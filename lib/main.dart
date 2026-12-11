@@ -142,6 +142,7 @@ class _HomePageState extends State<HomePage> {
     final info = await PackageInfo.fromPlatform();
     version = info.version;
     if (mounted) setState(() {});
+    _restoreBrowser();
     if (!(prefs!.getBool('asked_install') ?? false)) await _askInstallPermission();
     _update(silent: true);
     await _loadRate();
@@ -321,6 +322,29 @@ class _HomePageState extends State<HomePage> {
         context,
         MaterialPageRoute(builder: (_) => BrowserPage(site: s, onUpdate: () => _siteChanged(s))),
       );
+
+  /// لو البرنامج اتقفل وهو فاتح المتصفح، يرجّعه لنفس الصفحات
+  void _restoreBrowser() {
+    final raw = prefs!.getString(sessionKey);
+    if (raw == null || !mounted) return;
+    try {
+      final m = jsonDecode(raw);
+      final s = sites.firstWhere((e) => e.url == m['site']);
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => BrowserPage(
+            site: s,
+            onUpdate: () => _siteChanged(s),
+            restoreTabs: List<String>.from(m['tabs'] ?? []),
+            restoreIndex: (m['cur'] ?? 0) as int,
+          ),
+        ),
+      );
+    } catch (_) {
+      prefs!.remove(sessionKey);
+    }
+  }
 
   // ================= التحديث =================
   bool _newer(String a, String b) {
