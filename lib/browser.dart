@@ -99,15 +99,15 @@ window.addEventListener('blur',function(e){if(e.target===window&&!e.__b)e.stopIm
 window.addEventListener('focus',function(e){if(e.target===window&&!e.__b&&!A())e.stopImmediatePropagation();},true);
 window.addEventListener('visibilitychange',function(e){if(!e.__b)e.stopImmediatePropagation();},true);
 window.addEventListener('webkitvisibilitychange',function(e){if(!e.__b)e.stopImmediatePropagation();},true);
-window.__bz0=function(){try{var z=window.__bz||1;document.documentElement.style.zoom=(z==1?'':String(z));}catch(e){}};
-document.addEventListener('DOMContentLoaded',window.__bz0);window.addEventListener('load',window.__bz0);
+window.__bz0=function(){try{var z=+window.__bz||1,d=document,h=d.head||d.documentElement;if(!h)return;var m=d.querySelector('meta[name=viewport]');if(!m){if(z==1)return;m=d.createElement('meta');m.name='viewport';m.setAttribute('data-bo','');h.appendChild(m);}if(!m.hasAttribute('data-bo'))m.setAttribute('data-bo',m.getAttribute('content')||'');if(z==1){m.setAttribute('content',m.getAttribute('data-bo')||'width=device-width, initial-scale=1');return;}var w=Math.round((screen.width||360)/z),c='width='+w+', initial-scale='+z+', minimum-scale='+(z/4)+', maximum-scale=5, user-scalable=yes';if(m.getAttribute('content')!==c){window.__bzw=1;m.setAttribute('content',c);window.__bzw=0;}}catch(e){}};
+window.__bz0();document.addEventListener('DOMContentLoaded',window.__bz0);window.addEventListener('load',window.__bz0);window.addEventListener('orientationchange',function(){setTimeout(window.__bz0,300);});
+try{new MutationObserver(function(){if(window.__bzw||window.__bzt)return;window.__bzt=setTimeout(function(){window.__bzt=0;window.__bz0();},250);}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['content']});}catch(e){}
 window.__bset=function(a,z){window.__bz=z;window.__bz0();if(a===A())return;window.__bact=a;var v=new Event('visibilitychange',{bubbles:true});v.__b=1;document.dispatchEvent(v);var f=new Event(a?'focus':'blur');f.__b=1;window.dispatchEvent(f);};})();''';
 
 /// حالة التبويب ونسبة العرض، بتتحقن أول ما أي صفحة تبدأ تحمل
 UserScript stateScript(bool active, double zoom) => UserScript(
       groupName: 'bstate',
-      source: 'window.__bact=$active;window.__bz=$zoom;'
-          'try{document.documentElement.style.zoom=${zoom == 1 ? "''" : "'$zoom'"};}catch(e){}',
+      source: 'window.__bact=$active;window.__bz=$zoom;window.__bz0&&window.__bz0();',
       injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
       forMainFrameOnly: true,
     );
