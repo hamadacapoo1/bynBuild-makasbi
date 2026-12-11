@@ -37,12 +37,14 @@ jobs:
         run: |
           flutter create --platforms=android --org com.makasbi .
           rm -rf test
-          cp keystore/upload.jks android/app/upload.jks
+          base64 -d keystore/upload.jks.b64 > android/app/upload.jks
           python3 tool/patch_android.py
 
       - name: Read version
         id: ver
-        run: echo "v=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')" >> $GITHUB_OUTPUT
+        run: |
+          V=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          echo "v=$V" >> $GITHUB_OUTPUT
 
       - name: Build APK
         run: |
@@ -62,6 +64,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
-          name: مكاسبي v${{ steps.ver.outputs.v }}
+          name: makasbi v${{ steps.ver.outputs.v }}
           files: makasbi-v${{ steps.ver.outputs.v }}.apk
           make_latest: true
