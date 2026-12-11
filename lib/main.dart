@@ -721,8 +721,7 @@ class _HomePageState extends State<HomePage> {
   // ================= الواجهة =================
   @override
   Widget build(BuildContext context) {
-    final w = MediaQuery.of(context).size.width;
-    final cols = (w / 125).floor().clamp(2, 6);
+    const cols = 4; // 4 مواقع في الصف
     return Scaffold(
       appBar: AppBar(
         title: Text('مكاسبي', style: const TextStyle(fontWeight: FontWeight.bold)),
@@ -800,12 +799,12 @@ class _HomePageState extends State<HomePage> {
               onRefresh: _refreshBalances,
               child: GridView.builder(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(12),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: cols,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 0.64,
+              padding: const EdgeInsets.all(8),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: cols, // الـ 4 كروت بياخدوا عرض الشاشة كله
+                crossAxisSpacing: 6,
+                mainAxisSpacing: 6,
+                childAspectRatio: 0.5,
               ),
               itemCount: sites.length + 1,
               itemBuilder: (_, i) => i == sites.length ? _addCard() : _siteCard(sites[i]),
@@ -856,7 +855,7 @@ class _HomePageState extends State<HomePage> {
 
   Widget _siteCard(Site s) => _card(
         child: Padding(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(6),
           child: Column(children: [
             Expanded(
               child: InkWell(
