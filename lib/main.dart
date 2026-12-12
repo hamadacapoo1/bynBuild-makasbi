@@ -45,7 +45,7 @@ class MakasbiApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'earnow',
+      title: 'earn now',
       debugShowCheckedModeBanner: false,
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar')],
@@ -250,6 +250,14 @@ class _HomePageState extends State<HomePage> {
         s.balanceUrl = null;
       }
       await prefs!.setBool('defaults_v10', true);
+    }
+    if (!(prefs!.getBool('defaults_v11') ?? false)) {
+      // Aviso: الرصيد يتقري من صفحة tasks-youtube بعد تسجيل الدخول
+      for (final s in sites.where((s) => baseHost(s.url) == 'aviso.bz' && !s.off)) {
+        s.selector = null;
+        s.balanceUrl = null;
+      }
+      await prefs!.setBool('defaults_v11', true);
     }
     await _save();
     for (final s in sites) {
@@ -627,7 +635,7 @@ class _HomePageState extends State<HomePage> {
     try {
       final resp = await client.send(http.Request('GET', Uri.parse(url))).timeout(const Duration(seconds: 15));
       if (resp.statusCode != 200) return null;
-      file = File('${(await getTemporaryDirectory()).path}/earnow-$ver.apk');
+      file = File('${(await getTemporaryDirectory()).path}/earn-now-$ver.apk');
       final sink = file.openWrite();
       final sw = Stopwatch()..start();
       var got = 0;
@@ -697,7 +705,7 @@ class _HomePageState extends State<HomePage> {
       final resp = await client.send(http.Request('GET', Uri.parse(url)));
       if (resp.statusCode != 200) throw 'فشل التحميل (${resp.statusCode})';
       final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/earnow-$ver.apk');
+      final file = File('${dir.path}/earn-now-$ver.apk');
       final sink = file.openWrite();
       final len = resp.contentLength ?? 0;
       var got = 0;
@@ -728,7 +736,7 @@ class _HomePageState extends State<HomePage> {
     const cols = 4; // 4 مواقع في الصف
     return Scaffold(
       appBar: AppBar(
-        title: Text('earnow', style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Text('earn now', style: const TextStyle(fontWeight: FontWeight.bold)),
         centerTitle: true,
         actions: [
           Padding(

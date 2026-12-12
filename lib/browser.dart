@@ -144,24 +144,34 @@ String? balanceLabel(String url) {
   final h = baseHost(url);
   if (h == 'tfa3al.com') return _tfaLabel;
   if (h == 'viefaucet.com') return 'balance';
+  if (h == 'aviso.bz') return 'Основной счет';
   return null;
 }
 
 /// الصفحة اللي الرصيد بيتقري منها (الأصل صفحة السحب، وVieFaucet من الداشبورد)
-String? balanceSource(Site s) =>
-    baseHost(s.url) == 'viefaucet.com' ? 'https://viefaucet.com/app/dashboard' : s.withdraw;
+String? balanceSource(Site s) {
+  final h = baseHost(s.url);
+  if (h == 'viefaucet.com') return 'https://viefaucet.com/app/dashboard';
+  if (h == 'aviso.bz') return 'https://aviso.bz/tasks-youtube'; // Aviso: من صفحة المهام بعد تسجيل الدخول
+  return s.withdraw;
+}
 
 // VieFaucet: الرقم اللي جنب كلمة USDT فوق في الداشبورد
 const _vieJs = _selJs +
     r'''(function(){var NUM=/^[^\d]{0,3}\d[\d\s.,]*[^\d]{0,6}$/,HAS=/\d[\d\s.,]*\s*usdt|usdt\s*[:\-]?\s*\d[\d\s.,]*/i,all=document.querySelectorAll('body *'),cands=[];function rc(e){return e.getBoundingClientRect();}function top(e){return rc(e).top+(window.pageYOffset||0);}for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|OPTION|SELECT)$/i.test(e.tagName))continue;var r=rc(e);if(r.width<=0||r.height<=0)continue;var t=(e.innerText||e.textContent||'').trim();if(!t||t.length>40||!/usdt/i.test(t))continue;var deeper=false;for(var k=0;k<e.children.length;k++){if(/usdt/i.test(e.children[k].textContent||'')){deeper=true;break;}}if(deeper)continue;cands.push(e);}cands.sort(function(a,b){return top(a)-top(b);});function out(el){return JSON.stringify({sel:__sel(el),text:(el.innerText||el.textContent||'').trim(),url:location.href});}for(var ci=0;ci<cands.length;ci++){var lab=cands[ci],lt=(lab.innerText||lab.textContent||'').trim();if(HAS.test(lt))return out(lab);var lr=rc(lab),lx=lr.left+lr.width/2,ly=lr.top+lr.height/2,node=lab.parentElement;for(var up=0;up<4&&node;up++){var q=node.querySelectorAll('*'),best=null,bd=1e9;for(var j=0;j<q.length;j++){var c=q[j];if(c===lab||lab.contains(c)||c.children.length>0)continue;var cr=rc(c);if(cr.width<=0||cr.height<=0)continue;var tx=(c.innerText||c.textContent||'').trim();if(!tx||tx.length>24||/usdt/i.test(tx)||!NUM.test(tx))continue;var dx=cr.left+cr.width/2-lx,dy=cr.top+cr.height/2-ly;if(Math.abs(dy)>60)continue;var d=Math.sqrt(dx*dx+dy*dy);if(d<bd){bd=d;best=c;}}if(best)return out(best);node=node.parentElement;}}return null;})()''';
+
+// Aviso: الرقم اللي فوق عبارة "Основной счет" (الحساب الرئيسي) في القايمة الجانبية، مش الحساب الإعلاني
+const _avisoJs = _selJs +
+    r'''(function(){var RX=/Основной\s+счет/i,NUM=/^\s*\d[\d\s.,]*\s*(руб\.?|₽|rub)?\s*$/i,all=document.querySelectorAll('body *'),lab=null;for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|OPTION|SELECT)$/i.test(e.tagName))continue;var t=(e.textContent||'').trim();if(!RX.test(t)||t.length>40)continue;var deeper=false;for(var k=0;k<e.children.length;k++){if(RX.test(e.children[k].textContent||'')){deeper=true;break;}}if(deeper)continue;var r0=e.getBoundingClientRect();if(r0.width<=0||r0.height<=0)continue;lab=e;break;}if(!lab)return null;var lr=lab.getBoundingClientRect(),lx=lr.left+lr.width/2,ly=lr.top+lr.height/2;var own=(lab.textContent||'').replace(RX,'').trim();if(NUM.test(own)&&/\d/.test(own))return JSON.stringify({sel:__sel(lab),text:own,url:location.href});var node=lab.parentElement;for(var up=0;up<4&&node;up++){var q=node.querySelectorAll('*'),best=null,bd=1e9;for(var j=0;j<q.length;j++){var c=q[j];if(c===lab||lab.contains(c)||c.contains(lab)||c.children.length>0)continue;var tx=(c.textContent||'').replace(/\u00a0/g,' ').trim();if(!tx||tx.length>24||!NUM.test(tx)||!/\d/.test(tx))continue;var cr=c.getBoundingClientRect();if(cr.width<=0||cr.height<=0)continue;var dy=Math.abs(cr.top+cr.height/2-ly),dx=Math.abs(cr.left+cr.width/2-lx);if(dy>70)continue;var d=dy+dx*0.2;if(d<bd){bd=d;best=c;}}if(best)return JSON.stringify({sel:__sel(best),text:(best.textContent||'').trim(),url:location.href});node=node.parentElement;}return null;})()''';
 
 const _labelJs = _selJs +
     r'''(function(){function N(x){return (x||'').replace(/[\u064B-\u065F\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();}var RX=/الارباح المعتمده المتاحه للسحب/,all=document.querySelectorAll('body *'),lab=null;for(var i=0;i<all.length;i++){var e=all[i];if(/^(SCRIPT|STYLE|NOSCRIPT|OPTION|SELECT)$/i.test(e.tagName))continue;var t=N(e.textContent);if(!RX.test(t)||t.length>120)continue;var deeper=false;for(var k=0;k<e.children.length;k++){if(RX.test(N(e.children[k].textContent))){deeper=true;break;}}if(!deeper){lab=e;break;}}if(!lab)return null;var NUM=/^[^\d]{0,3}\d[\d\s.,]*[^\d]{0,6}$/;function pick(root){var q=root.querySelectorAll('*'),best=null;for(var j=0;j<q.length;j++){var c=q[j];if(c===lab||lab.contains(c)||c.children.length>0)continue;if(!(lab.compareDocumentPosition(c)&4))continue;var tx=(c.innerText||c.textContent||'').trim();if(tx&&tx.length<=20&&NUM.test(tx)){best=c;break;}}return best;}var own=N(lab.innerText||lab.textContent||'').replace(RX,'');if(/\d/.test(own)&&own.length<=20){return JSON.stringify({sel:__sel(lab),text:(lab.innerText||lab.textContent||'').replace(/[^\d.,\s]/g,' ').trim(),url:location.href});}var node=lab,found=null;for(var up=0;up<5&&node&&!found;up++){found=pick(node);node=node.parentElement;}if(!found)return null;return JSON.stringify({sel:__sel(found),text:(found.innerText||found.textContent||'').trim(),url:location.href});})()''';
 
 Future<(double, String, String)?> detectByLabel(InAppWebViewController c, String url) async {
   try {
+    final h = baseHost(url);
     final r = await c.evaluateJavascript(
-        source: baseHost(url) == 'viefaucet.com' ? _vieJs : _labelJs);
+        source: h == 'viefaucet.com' ? _vieJs : (h == 'aviso.bz' ? _avisoJs : _labelJs));
     if (r == null) return null;
     final m = jsonDecode(r.toString());
     final v = parseAmount(m['text']?.toString());

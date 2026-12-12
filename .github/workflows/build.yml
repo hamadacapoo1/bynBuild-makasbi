@@ -1,70 +1,42 @@
 name: Build APK
-
 on:
   push:
   workflow_dispatch:
-
-permissions:
-  contents: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: subosito/flutter-action@v2
         with:
-          channel: stable
           flutter-version: '3.27.4'
+          channel: stable
           cache: true
-
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
-          restore-keys: gradle-${{ runner.os }}-
-
-      - name: Generate Android project
+      - name: Generate Android platform files
         run: |
-          flutter create --platforms=android --org com.makasbi .
+          flutter create --platforms=android --project-name earnings_sites --org com.example .
           rm -rf test
-          base64 -d keystore/upload.jks.b64 > android/app/upload.jks
-          python3 tool/patch_android.py
-          base64 -d tool/icon_res.b64 | tar xz -C android/app/src/main/res
-
-      - name: Read version
-        id: ver
+      - name: Apply Android config
         run: |
-          V=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
-          echo "v=$V" >> $GITHUB_OUTPUT
-
-      - name: Build APK
-        run: |
-          flutter pub get
-          for i in 1 2 3; do
-            flutter build apk --release --dart-define=REPO=${{ github.repository }} && break
-            echo "retry $i"; sleep 30
+          M=android/app/src/main/AndroidManifest.xml
+          for P in INTERNET ACCESS_NETWORK_STATE REQUEST_INSTALL_PACKAGES; do
+            grep -q "android.permission.$P" $M || \
+              sed -i "0,/<application/s//<uses-permission android:name=\"android.permission.$P\"\/>\n    <application/" $M
           done
-          cp build/app/outputs/flutter-apk/app-release.apk makasbi-v${{ steps.ver.outputs.v }}.apk
-
+          # اسم التطبيق الظاهر
+          sed -i 's/android:label="[^"]*"/android:label="earn now"/' $M
+      - run: flutter pub get
+      - name: Patch plugins for newer Android Gradle Plugin
+        run: |
+          grep -rl "proguard-android.txt" "$HOME/.pub-cache/hosted/pub.dev" --include=build.gradle 2>/dev/null | \
+            xargs -r sed -i "s/proguard-android.txt/proguard-android-optimize.txt/g"
+      - run: dart run flutter_launcher_icons
+      - run: flutter build apk --release --dart-define=REPO=${{ github.repository }}
       - uses: actions/upload-artifact@v4
         with:
-          name: makasbi-v${{ steps.ver.outputs.v }}
-          path: makasbi-v${{ steps.ver.outputs.v }}.apk
-
-      - name: Publish release (for in-app update)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.ver.outputs.v }}
-          name: makasbi v${{ steps.ver.outputs.v }}
-          files: makasbi-v${{ steps.ver.outputs.v }}.apk
-          make_latest: true
+          name: earn-now-apk
+          path: build/app/outputs/flutter-apk/app-release.apk

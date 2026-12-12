@@ -1,7 +1,7 @@
 name: earnings_sites
-description: earnow - متابعة أرباح مواقع الربح
+description: earn now - متابعة أرباح مواقع الربح
 publish_to: 'none'
-version: 1.0.44+45
+version: 1.0.45+46
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
