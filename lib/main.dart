@@ -259,6 +259,17 @@ class _HomePageState extends State<HomePage> {
       }
       await prefs!.setBool('defaults_v11', true);
     }
+    if (!(prefs!.getBool('defaults_v12') ?? false)) {
+      // Aviso: الرصيد يتقري من صفحة السحب aviso.bz/payment
+      for (final s in sites.where((s) => baseHost(s.url) == 'aviso.bz')) {
+        s.withdraw = 'https://aviso.bz/payment';
+        if (!s.off) {
+          s.selector = null;
+          s.balanceUrl = null;
+        }
+      }
+      await prefs!.setBool('defaults_v12', true);
+    }
     await _save();
     for (final s in sites) {
       ctrls[s] = TextEditingController(text: s.amount == 0 ? '' : fmtBal(s.amount));
