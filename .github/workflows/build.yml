@@ -30,12 +30,46 @@ jobs:
           # اسم التطبيق الظاهر
           sed -i 's/android:label="[^"]*"/android:label="earn now"/' $M
       - run: flutter pub get
+      - name: Apply release signing (if keystore secrets exist)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "No KEYSTORE_BASE64 secret: building with the default debug key"
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload.jks
+          python3 - <<'PY'
+          import re
+          p = 'android/app/build.gradle.kts'
+          s = open(p).read()
+          block = (
+              '    signingConfigs {\n'
+              '        create("release") {\n'
+              '            storeFile = file("upload.jks")\n'
+              '            storePassword = System.getenv("KS_PASS")\n'
+              '            keyAlias = System.getenv("KS_ALIAS")\n'
+              '            keyPassword = System.getenv("KEY_PASS")\n'
+              '        }\n'
+              '    }\n\n'
+          )
+          assert 'buildTypes {' in s, 'buildTypes not found'
+          s = s.replace('    buildTypes {', block + '    buildTypes {', 1)
+          s, n = re.subn(r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)', 'signingConfig = signingConfigs.getByName("release")', s)
+          assert n == 1, 'signingConfig line not found'
+          open(p, 'w').write(s)
+          PY
       - name: Patch plugins for newer Android Gradle Plugin
         run: |
           grep -rl "proguard-android.txt" "$HOME/.pub-cache/hosted/pub.dev" --include=build.gradle 2>/dev/null | \
             xargs -r sed -i "s/proguard-android.txt/proguard-android-optimize.txt/g"
       - run: dart run flutter_launcher_icons
-      - run: flutter build apk --release --dart-define=REPO=${{ github.repository }}
+      - name: Build APK
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: flutter build apk --release --dart-define=REPO=${{ github.repository }}
       - uses: actions/upload-artifact@v4
         with:
           name: earn-now-apk
